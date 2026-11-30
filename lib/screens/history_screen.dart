@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import '../models/transaction.dart';
+import '../theme/saku_theme.dart';
 import '../widgets/bouncy_touch_wrapper.dart';
+import '../widgets/transaction_detail_sheet.dart';
 
 /// Screen Riwayat Transaksi Minimalist & Clean
 /// Desain Apple iOS 18 / Apple Wallet Inset Timeline:
@@ -18,12 +20,14 @@ class HistoryScreen extends StatefulWidget {
   final List<TransactionModel> transactions;
   final Function(String) onDeleteTransaction;
   final bool isDark;
+  final String searchQuery;
 
   const HistoryScreen({
     super.key,
     required this.transactions,
     required this.onDeleteTransaction,
     required this.isDark,
+    this.searchQuery = '',
   });
 
   @override
@@ -31,7 +35,6 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
-  String _searchQuery = '';
   String _selectedPeriod = 'Semua';
 
   String _formatCurrency(double amount) {
@@ -45,6 +48,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   List<TransactionModel> get _filteredList {
     final now = DateTime.now();
+    final activeQuery = widget.searchQuery.trim().toLowerCase();
     return widget.transactions.where((tx) {
       // Filter Periode
       if (_selectedPeriod == '7 Hari Terakhir') {
@@ -53,12 +57,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (tx.date.month != now.month || tx.date.year != now.year) return false;
       }
 
-      // Filter Pencarian
-      if (_searchQuery.isNotEmpty) {
-        final q = _searchQuery.toLowerCase();
-        final matchTitle = tx.title.toLowerCase().contains(q);
-        final matchCategory = tx.category.toLowerCase().contains(q);
-        final matchSource = tx.source.toLowerCase().contains(q);
+      // Filter Pencarian dari bottom Apple Split Search Bar
+      if (activeQuery.isNotEmpty) {
+        final matchTitle = tx.title.toLowerCase().contains(activeQuery);
+        final matchCategory = tx.category.toLowerCase().contains(activeQuery);
+        final matchSource = tx.source.toLowerCase().contains(activeQuery);
         return matchTitle || matchCategory || matchSource;
       }
 
@@ -112,11 +115,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           // ── KONTEN SCROLLABLE ──
           CustomScrollView(
             physics: const BouncingScrollPhysics(),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               // Spacer top clearance agar judul mulai pas di bawah status bar
               SliverToBoxAdapter(
@@ -142,13 +147,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       const SizedBox(height: 5),
                       Row(
                         children: [
-                          Text(
-                            "${_filteredList.length} transaksi tercatat",
-                            style: TextStyle(
-                              color: secondaryTextColor,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w400,
-                              letterSpacing: -0.1,
+                          Flexible(
+                            child: Text(
+                              widget.searchQuery.trim().isNotEmpty
+                                  ? '${_filteredList.length} hasil • "${widget.searchQuery.trim()}"'
+                                  : '${_filteredList.length} transaksi tercatat',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: secondaryTextColor,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w400,
+                                letterSpacing: -0.1,
+                              ),
                             ),
                           ),
                           if (totalExpense > 0) ...[
@@ -189,12 +200,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
 
-              // ── 2. NATIVE APPLE INSET SEARCH BAR (BEBAS SHADOW KASAR) ──
-              SliverToBoxAdapter(
-                child: _buildAppleSearchBar(textColor, secondaryTextColor),
-              ),
-
-              // ── 3. APPLE SLIDING SEGMENTED CONTROL ──
+              // ── 2. APPLE SLIDING SEGMENTED CONTROL ──
               SliverToBoxAdapter(
                 child: _buildSegmentedFilter(textColor, secondaryTextColor),
               ),
@@ -207,26 +213,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   child: Container(
                     margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
-                    decoration: BoxDecoration(
-                      color: widget.isDark
-                          ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
-                          : Colors.white.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: widget.isDark
-                            ? Colors.white.withValues(alpha: 0.12)
-                            : Colors.white,
-                        width: 1.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: widget.isDark
-                              ? Colors.black.withValues(alpha: 0.45)
-                              : const Color(0xFF0F172A).withValues(alpha: 0.05),
-                          blurRadius: 20,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                    decoration: SakuTheme.groupedCardDecoration(
+                      isDark: widget.isDark,
+                      lightOpacity: 0.85,
                     ),
                     child: Column(
                       children: [
@@ -307,32 +296,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   SliverToBoxAdapter(
                     child: Container(
                       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: widget.isDark
-                            ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
-                            : Colors.white.withValues(alpha: 0.82),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: widget.isDark
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : Colors.white,
-                          width: 1.2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: widget.isDark
-                                ? Colors.black.withValues(alpha: 0.45)
-                                : const Color(0xFF0F172A).withValues(alpha: 0.05),
-                            blurRadius: 20,
-                            offset: const Offset(0, 4),
-                          ),
-                          if (!widget.isDark)
-                            BoxShadow(
-                              color: Colors.white.withValues(alpha: 0.8),
-                              blurRadius: 1,
-                              offset: const Offset(0, 0.5),
-                            ),
-                        ],
+                      decoration: SakuTheme.groupedCardDecoration(
+                        isDark: widget.isDark,
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(22),
@@ -348,16 +313,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                     HapticFeedback.mediumImpact();
                                     widget.onDeleteTransaction(entry.value[i].id);
                                   },
-                                  background: Container(
-                                    alignment: Alignment.centerRight,
-                                    padding: const EdgeInsets.only(right: 22),
-                                    color: const Color(0xFFFF3B30),
-                                    child: const Icon(
-                                      CupertinoIcons.trash_fill,
-                                      color: Colors.white,
-                                      size: 20,
-                                    ),
-                                  ),
+                                  background: buildSwipeDeleteBackground(),
                                   child: _buildHistoryRow(
                                     entry.value[i],
                                     textColor: textColor,
@@ -371,7 +327,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                       height: 1,
                                       thickness: 0.5,
                                       color: widget.isDark
-                                          ? Colors.white.withValues(alpha: 0.08)
+                                          ? Colors.white.withValues(alpha: 0.06)
                                           : const Color(0xFF3C3C43).withValues(alpha: 0.12),
                                     ),
                                   ),
@@ -384,8 +340,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 ],
 
-              // Spacer bagian bawah agar tidak tertutup dock / tab bar
-              const SliverToBoxAdapter(child: SizedBox(height: 130)),
+              // Spacer bagian bawah agar tetap aman dari keyboard & dock tanpa relayout blur
+              SliverToBoxAdapter(
+                child: Builder(
+                  builder: (ctx) => SizedBox(
+                    height: 130.0 + MediaQuery.viewInsetsOf(ctx).bottom,
+                  ),
+                ),
+              ),
             ],
           ),
 
@@ -411,54 +373,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  /// Apple Inset Search Bar (Tanpa drop shadow kasar)
-  Widget _buildAppleSearchBar(Color textColor, Color secondaryTextColor) {
-    final isDark = widget.isDark;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Container(
-        height: 40,
-        decoration: BoxDecoration(
-          color: isDark
-              ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
-              : const Color(0xFF767680).withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.transparent,
-            width: 0.8,
-          ),
-        ),
-        child: CupertinoSearchTextField(
-          placeholder: "Cari transaksi...",
-          style: TextStyle(
-            color: textColor,
-            fontSize: 14,
-            fontWeight: FontWeight.w400,
-          ),
-          placeholderStyle: TextStyle(
-            color: secondaryTextColor.withValues(alpha: 0.65),
-            fontSize: 14,
-            fontWeight: FontWeight.w400,
-          ),
-          itemColor: secondaryTextColor,
-          itemSize: 18,
-          prefixInsets: const EdgeInsetsDirectional.fromSTEB(10, 0, 6, 0),
-          suffixInsets: const EdgeInsetsDirectional.fromSTEB(0, 0, 10, 0),
-          backgroundColor: Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          onChanged: (val) {
-            setState(() {
-              _searchQuery = val.trim();
-            });
-          },
-        ),
-      ),
-    );
-  }
-
   /// Apple Sliding Segmented Control (Wadah Kaca Terpadu)
   Widget _buildSegmentedFilter(Color textColor, Color secondaryTextColor) {
     const periods = ['Semua', 'Bulan Ini', '7 Hari Terakhir'];
@@ -471,14 +385,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
           color: isDark
-              ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
+              ? SakuTheme.darkCard.withValues(alpha: 0.88)
               : const Color(0xFF767680).withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
+                ? Colors.white.withValues(alpha: 0.065)
                 : Colors.black.withValues(alpha: 0.03),
-            width: 0.8,
+            width: 0.75,
           ),
         ),
         child: Row(
@@ -500,7 +414,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   decoration: BoxDecoration(
                     color: isSelected
                         ? (isDark
-                            ? const Color(0xFF2C2C2E)
+                            ? SakuTheme.darkCardElevated
                             : Colors.white)
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(9),
@@ -550,6 +464,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     return BouncyTouchWrapper(
       scaleFactor: 0.98,
+      onTap: () => TransactionDetailSheet.show(
+        context,
+        transaction: tx,
+        isDark: widget.isDark,
+        onDelete: () => widget.onDeleteTransaction(tx.id),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(

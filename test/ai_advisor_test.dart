@@ -2,9 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:finances/models/transaction.dart';
 import 'package:finances/models/budget.dart';
 import 'package:finances/services/ai_advisor.dart';
-
+//
 void main() {
-  group('LocalAIAdvisor', () {
+  group('LocalAI Advisor', () {
     test('daftar kosong menghasilkan hasEnoughData false', () {
       final health = LocalAIAdvisor.analyze([]);
       expect(health.hasEnoughData, false);

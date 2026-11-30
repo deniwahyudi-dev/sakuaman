@@ -1,77 +1,81 @@
 import 'dart:async';
 import 'dart:ui';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import '../models/transaction.dart';
+import '../models/wallet_account.dart';
+import '../theme/saku_theme.dart';
 import '../widgets/liquid_card.dart';
-import '../widgets/glass_card.dart';
 import '../widgets/bouncy_touch_wrapper.dart';
+import '../widgets/transaction_detail_sheet.dart';
 
 class DashboardScreen extends StatelessWidget {
   final List<TransactionModel> transactions;
+  final List<WalletAccount> wallets;
+  final String? userId;
+  final String? userName;
+  final VoidCallback? onWalletsChanged;
   final Function(TransactionModel) onAddTransaction;
   final Function(String) onDeleteTransaction;
   final bool isDark;
   final VoidCallback onToggleTheme;
   final VoidCallback? onOpenAutoNotif;
   final VoidCallback? onNavigateToHistory;
-  final ValueChanged<bool>? onPopoverStateChanged;
-  final ValueListenable<int>? dismissSignal;
 
   const DashboardScreen({
     super.key,
     required this.transactions,
+    this.wallets = const [],
+    this.userId,
+    this.userName,
+    this.onWalletsChanged,
     required this.onAddTransaction,
     required this.onDeleteTransaction,
     required this.isDark,
     required this.onToggleTheme,
     this.onOpenAutoNotif,
     this.onNavigateToHistory,
-    this.onPopoverStateChanged,
-    this.dismissSignal,
   });
 
   @override
   Widget build(BuildContext context) {
     return _DashboardView(
       transactions: transactions,
+      wallets: wallets,
+      userName: userName,
       onAddTransaction: onAddTransaction,
       onDeleteTransaction: onDeleteTransaction,
       isDark: isDark,
       onToggleTheme: onToggleTheme,
       onOpenAutoNotif: onOpenAutoNotif,
       onNavigateToHistory: onNavigateToHistory,
-      onPopoverStateChanged: onPopoverStateChanged,
-      dismissSignal: dismissSignal,
     );
   }
 }
 
 class _DashboardView extends StatefulWidget {
   final List<TransactionModel> transactions;
+  final List<WalletAccount> wallets;
+  final String? userName;
   final Function(TransactionModel) onAddTransaction;
   final Function(String) onDeleteTransaction;
   final bool isDark;
   final VoidCallback onToggleTheme;
   final VoidCallback? onOpenAutoNotif;
   final VoidCallback? onNavigateToHistory;
-  final ValueChanged<bool>? onPopoverStateChanged;
-  final ValueListenable<int>? dismissSignal;
 
   const _DashboardView({
     required this.transactions,
+    this.wallets = const [],
+    this.userName,
     required this.onAddTransaction,
     required this.onDeleteTransaction,
     required this.isDark,
     required this.onToggleTheme,
     this.onOpenAutoNotif,
     this.onNavigateToHistory,
-    this.onPopoverStateChanged,
-    this.dismissSignal,
   });
 
   @override
@@ -80,50 +84,13 @@ class _DashboardView extends StatefulWidget {
 
 class _DashboardViewState extends State<_DashboardView> {
   bool _isInteractingBalanceCard = false;
-  bool _isNotifMenuOpen = false;
-  bool _wideNotif = false;
   final bool _isLoading = false;
   Timer? _loadingTimer;
 
   @override
-  void initState() {
-    super.initState();
-    widget.dismissSignal?.addListener(_handleDismissSignal);
-  }
-
-  @override
-  void didUpdateWidget(_DashboardView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.dismissSignal != widget.dismissSignal) {
-      oldWidget.dismissSignal?.removeListener(_handleDismissSignal);
-      widget.dismissSignal?.addListener(_handleDismissSignal);
-    }
-  }
-
-  @override
   void dispose() {
     _loadingTimer?.cancel();
-    widget.dismissSignal?.removeListener(_handleDismissSignal);
     super.dispose();
-  }
-
-  void _handleDismissSignal() {
-    if (_isNotifMenuOpen) {
-      _toggleNotifMorph(false);
-    }
-  }
-
-  void _toggleNotifMorph([bool? open]) {
-    final target = open ?? !_isNotifMenuOpen;
-    if (_isNotifMenuOpen == target) return;
-    HapticFeedback.selectionClick();
-    setState(() {
-      _isNotifMenuOpen = target;
-      if (target) {
-        _wideNotif = true;
-      }
-    });
-    widget.onPopoverStateChanged?.call(target);
   }
 
   double get _totalIncome {
@@ -138,57 +105,92 @@ class _DashboardViewState extends State<_DashboardView> {
         .fold(0.0, (sum, item) => sum + item.amount);
   }
 
-  double get _balance => _totalIncome - _totalExpense;
-
-  String get _fullDateFormatted {
-    try {
-      return DateFormat('EEEE, d MMMM', 'id_ID').format(DateTime.now());
-    } catch (_) {
-      return DateFormat('EEEE, d MMMM').format(DateTime.now());
-    }
+  double get _totalInitialWalletsBalance {
+    return widget.wallets.fold(0.0, (sum, w) => sum + w.initialBalance);
   }
 
-  String _formatRelTime(DateTime dt) {
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inHours < 12 && now.day == dt.day) {
-      return DateFormat('HH:mm').format(dt);
-    } else if (diff.inDays == 1 || (diff.inHours < 48 && now.day - dt.day == 1)) {
-      return 'Kemarin';
-    } else {
-      try {
-        return DateFormat('d MMM', 'id_ID').format(dt);
-      } catch (_) {
-        return '${dt.day}/${dt.month}';
-      }
-    }
-  }
+  double get _balance => _totalInitialWalletsBalance + _totalIncome - _totalExpense;
 
   List<TransactionModel> get _recentTransactions =>
       widget.transactions.take(5).toList();
 
-  int get _savingsRatio {
-    if (_totalIncome <= 0) return 0;
-    final ratio = ((_totalIncome - _totalExpense) / _totalIncome * 100).round();
-    return ratio.clamp(0, 100);
+  String get _greetingText {
+    final raw = widget.userName?.trim() ?? '';
+    if (raw.isEmpty) return "Halo";
+    final firstName = raw.split(RegExp(r'\s+')).first;
+    return "Halo, $firstName";
   }
 
-  MapEntry<String, double> get _topExpenseCategory {
-    final expenses = widget.transactions
-        .where((tx) => tx.type == TransactionType.expense);
-    if (expenses.isEmpty) return const MapEntry('Belanja', 0.0);
+  Widget _buildAutoCatatHeaderPill(Color textColor) {
+    final systemGreen = widget.isDark
+        ? const Color(0xFF30D158)
+        : const Color(0xFF34C759);
 
-    final map = <String, double>{};
-    for (var tx in expenses) {
-      map[tx.category] = (map[tx.category] ?? 0.0) + tx.amount;
-    }
-    var topCat = map.entries.first;
-    for (var entry in map.entries) {
-      if (entry.value > topCat.value) {
-        topCat = entry;
-      }
-    }
-    return topCat;
+    return BouncyTouchWrapper(
+      scaleFactor: 0.94,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        widget.onOpenAutoNotif?.call();
+      },
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            decoration: BoxDecoration(
+              color: widget.isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.white.withValues(alpha: 0.76),
+              borderRadius: BorderRadius.circular(100),
+              border: Border.all(
+                color: widget.isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.white,
+                width: widget.isDark ? 0.8 : 1.1,
+              ),
+              boxShadow: [
+                if (!widget.isDark)
+                  BoxShadow(
+                    color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 6.5,
+                  height: 6.5,
+                  decoration: BoxDecoration(
+                    color: systemGreen,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: systemGreen.withValues(alpha: 0.45),
+                        blurRadius: 5,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  "Auto-Catat",
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -219,7 +221,7 @@ class _DashboardViewState extends State<_DashboardView> {
                 width: MediaQuery.sizeOf(context).width,
                 height: MediaQuery.sizeOf(context).height,
                 child: CustomScrollView(
-                  physics: (_isInteractingBalanceCard || _isNotifMenuOpen)
+                  physics: _isInteractingBalanceCard
                       ? const NeverScrollableScrollPhysics()
                       : const BouncingScrollPhysics(),
                   slivers: [
@@ -228,32 +230,43 @@ class _DashboardViewState extends State<_DashboardView> {
                       child: SizedBox(height: topIslandPadding + 6),
                     ),
 
-                    // ── APPLE LARGE TITLE "Beranda" & TANGGAL OTENTIK IOS ──
+                    // ── APPLE LARGE TITLE "Beranda" + COMPACT AUTO-CATAT STATUS PILL ──
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text(
-                              "Halo, Deni • $_fullDateFormatted",
-                              style: TextStyle(
-                                color: secondaryTextColor,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: -0.2,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _greetingText,
+                                    style: TextStyle(
+                                      color: secondaryTextColor,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    "Beranda",
+                                    style: TextStyle(
+                                      color: textColor,
+                                      fontSize: 34,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -1.0,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              "Beranda",
-                              style: TextStyle(
-                                color: textColor,
-                                fontSize: 34,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -1.0,
-                              ),
-                            ),
+                            if (widget.onOpenAutoNotif != null) ...[
+                              const SizedBox(width: 12),
+                              _buildAutoCatatHeaderPill(textColor),
+                            ],
                           ],
                         ),
                       ),
@@ -275,13 +288,6 @@ class _DashboardViewState extends State<_DashboardView> {
             ),
 
             const SliverToBoxAdapter(child: SizedBox(height: 18)),
-
-            // ── BENTO GRID MODULAR STATS (ALA QCLAY & DELIBIX NURA) ──
-            SliverToBoxAdapter(
-              child: _buildBentoGrid(textColor, secondaryTextColor),
-            ),
-
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
 
             // ── TITLE SECTION: AKTIVITAS TERKINI & LIHAT SEMUA ALA APPLE WALLET ──
             SliverToBoxAdapter(
@@ -342,26 +348,8 @@ class _DashboardViewState extends State<_DashboardView> {
                   ? Container(
                       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
-                      decoration: BoxDecoration(
-                        color: widget.isDark
-                            ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
-                            : Colors.white.withValues(alpha: 0.82),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: widget.isDark
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : Colors.white,
-                          width: 1.2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: widget.isDark
-                                ? Colors.black.withValues(alpha: 0.45)
-                                : const Color(0xFF0F172A).withValues(alpha: 0.05),
-                            blurRadius: 20,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
+                      decoration: SakuTheme.groupedCardDecoration(
+                        isDark: widget.isDark,
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(22),
@@ -390,32 +378,8 @@ class _DashboardViewState extends State<_DashboardView> {
                     )
                   : Container(
                       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: widget.isDark
-                            ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
-                            : Colors.white.withValues(alpha: 0.82),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: widget.isDark
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : Colors.white,
-                          width: 1.2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: widget.isDark
-                                ? Colors.black.withValues(alpha: 0.45)
-                                : const Color(0xFF0F172A).withValues(alpha: 0.05),
-                            blurRadius: 20,
-                            offset: const Offset(0, 4),
-                          ),
-                          if (!widget.isDark)
-                            BoxShadow(
-                              color: Colors.white.withValues(alpha: 0.8),
-                              blurRadius: 1,
-                              offset: const Offset(0, 0.5),
-                            ),
-                        ],
+                      decoration: SakuTheme.groupedCardDecoration(
+                        isDark: widget.isDark,
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(22),
@@ -427,16 +391,15 @@ class _DashboardViewState extends State<_DashboardView> {
                                 _buildTransactionRow(
                                   _recentTransactions[i],
                                   textColor: textColor,
-                                  secondaryTextColor: secondaryTextColor,
                                 ),
                                 if (i < _recentTransactions.length - 1)
                                   Padding(
-                                    padding: const EdgeInsets.only(left: 73, right: 16),
+                                    padding: const EdgeInsets.only(left: 69, right: 16),
                                     child: Divider(
                                       height: 1,
                                       thickness: 0.5,
                                       color: widget.isDark
-                                          ? Colors.white.withValues(alpha: 0.08)
+                                          ? Colors.white.withValues(alpha: 0.06)
                                           : const Color(0xFF3C3C43).withValues(alpha: 0.12),
                                     ),
                                   ),
@@ -457,705 +420,34 @@ class _DashboardViewState extends State<_DashboardView> {
     ),
   ),
 
-        // ── DYNAMIC NOTCH / TOP STATUS VIGNETTE (PROGRESSIVE GRADASI BLUR & WARNA ALA APPLE IOS) ──
-        // Mengalir lembut dari puncak layar: menggabungkan gradasi warna menipis ke bawah DENGAN
-        // gradasi blur progresif (LiquidGlassScrollEdgeStyle.soft).
-        // Konten yang lewat di bawah notch/status bar otomatis ter-blur halus (sigma 16 -> 0)
-        // dan memudar secara seamless tanpa batas atau sekat kaku!
+        // ── DYNAMIC NOTCH / TOP STATUS VIGNETTE (HANYA AREA STATUS BAR AGAR SALAM TIDAK BLUR) ──
         Positioned(
           top: 0,
           left: 0,
           right: 0,
-          height: statusBarHeight > 0 ? statusBarHeight : 44,
-          child: LiquidGlassScrollEdge(
-            edge: LiquidGlassEdge.top,
-            style: LiquidGlassScrollEdgeStyle.soft, // Feathered progressive blur via GPU dstIn ramp
-            blur: 11, // Blur lembut & airy (tidak berkabut tebal)
-            blurCurve: Curves.easeInQuart, // Apple curve: menahan blur halus di area status bar
-            curve: Curves.easeOutCubic, // Gradasi warna menipis sangat cepat & jernih
-            color: widget.isDark
-                ? Colors.black.withValues(alpha: 0.50)
-                : Colors.white.withValues(alpha: 0.42),
+          height: statusBarHeight > 0 ? statusBarHeight + 8 : 44,
+          child: IgnorePointer(
+            child: LiquidGlassScrollEdge(
+              edge: LiquidGlassEdge.top,
+              style: LiquidGlassScrollEdgeStyle.soft,
+              blur: 9.0,
+              blurCurve: Curves.easeInQuart,
+              curve: Curves.easeOutCubic,
+              color: widget.isDark
+                  ? const Color(0xFF03050D).withValues(alpha: 0.72)
+                  : const Color(0xFFF6F8FC).withValues(alpha: 0.68),
+            ),
           ),
         ),
 
-        // ── INVISIBLE TAP-TO-DISMISS BARRIER (TANPA BLUR / DEFOKUS, KACA TETAP JERNIH) ──
-        if (_isNotifMenuOpen)
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _toggleNotifMorph(false),
-            ),
-          ),
-
-        // ── POJOK KANAN ATAS: LONCENG NOTIFIKASI FLUID MORPH [ 🔔 -> POPOVER NOTIFIKASI ] ──
-        if (widget.onOpenAutoNotif != null)
-          Builder(
-            builder: (context) {
-              final double screenWidth = MediaQuery.sizeOf(context).width;
-              final double menuWidth = screenWidth - 40.0;
-
-              const double notifMenuHeight = 182.0;
-
-              return Positioned(
-                top: topIslandPadding,
-                right: 20,
-                width: _wideNotif ? menuWidth : 38.0,
-                height: _wideNotif ? notifMenuHeight : 38.0,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    LiquidGlassMorph(
-                      alignment: Alignment.topRight,
-                      motion: LiquidGlassMorphMotion.fluid,
-                      smoothness: 28,
-                      style: LiquidGlassStyle(
-                        shape: LiquidGlassShape.continuousRoundedRectangle(
-                          cornerRadius: _isNotifMenuOpen ? 24 : 19,
-                          clipQuality: LiquidGlassClipQuality.exact,
-                        ),
-                        // Golden Ratio Apple Frosted Liquid Glass (iOS 26 Style):
-                        // Menahan tubrukan teks di belakang, tapi tetap memancarkan refraksi warna cairan
-                        color: widget.isDark
-                            ? (_isNotifMenuOpen
-                                ? const Color(0xFF1C1C1E).withValues(alpha: 0.88)
-                                : Colors.white.withValues(alpha: 0.045))
-                            : (_isNotifMenuOpen
-                                ? Colors.white.withValues(alpha: 0.75)
-                                : Colors.white.withValues(alpha: 0.12)),
-                        blur: _isNotifMenuOpen ? 25.0 : 3.5,
-                        refractionIndex: 1.25,
-                        refractionWidth: 14.0,
-                        magnification: 1.05,
-                        dispersion: 1.8,
-                        specular: LiquidGlassLight.specular(
-                          thickness: _isNotifMenuOpen ? 4.5 : 3.2,
-                          sharpness: 0.65,
-                          intensity: widget.isDark ? 1.45 : 1.55,
-                        ),
-                        glow: LiquidGlassLight.glow(
-                          thickness: _isNotifMenuOpen ? 8.0 : 5.0,
-                          intensity: _isNotifMenuOpen
-                              ? (widget.isDark ? 0.08 : 0.18)
-                              : (widget.isDark ? 0.06 : 0.15),
-                          color: widget.isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : const Color(0xFF007AFF),
-                        ),
-                        shadow: LiquidGlassShadow(
-                          blur: _isNotifMenuOpen ? 24 : 6,
-                          opacity: widget.isDark ? 0.45 : 0.14,
-                          color: widget.isDark ? Colors.black : const Color(0xFF0F172A),
-                          offset: _isNotifMenuOpen
-                              ? const Offset(0, 8)
-                              : const Offset(0, 2),
-                        ),
-                      ),
-                      onEnd: () {
-                        if (_wideNotif != _isNotifMenuOpen) {
-                          setState(() => _wideNotif = _isNotifMenuOpen);
-                        }
-                      },
-                      child: _isNotifMenuOpen
-                          ? _buildMorphedNotifMenu(
-                              textColor,
-                              secondaryTextColor,
-                              widget.isDark,
-                              menuWidth,
-                            )
-                          : _buildNotifGlyph(widget.isDark),
-                    ),
-                    if (!_isNotifMenuOpen)
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        width: 38,
-                        height: 38,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _toggleNotifMorph(true),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
       ],
     ),
   );
 }
 
-  Widget _buildNotifGlyph(bool isDark) {
-    return GestureDetector(
-      key: const ValueKey<String>('notif_glyph'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _toggleNotifMorph(true),
-      child: SizedBox(
-        width: 38,
-        height: 38,
-        child: Center(
-          child: SizedBox(
-            width: 22,
-            height: 22,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                Icon(
-                  CupertinoIcons.bell_fill,
-                  color: isDark ? Colors.white : const Color(0xFF007AFF),
-                  size: 17,
-                ),
-                Positioned(
-                  top: 0,
-                  right: 1,
-                  child: Container(
-                    width: 6.5,
-                    height: 6.5,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF34C759),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isDark ? Colors.black : Colors.white,
-                        width: 1.0,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-          ),
-        ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMorphedNotifMenu(
-    Color textColor,
-    Color secondaryTextColor,
-    bool isDark,
-    double menuWidth,
-  ) {
-    final latestTx =
-        widget.transactions.isNotEmpty ? widget.transactions.first : null;
-
-    return SizedBox(
-      key: const ValueKey<String>('notif_menu'),
-      width: menuWidth,
-      height: 182,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-            // Header: Judul & Tombol Tutup (X)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF007AFF).withValues(alpha: 0.15),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        CupertinoIcons.bell_fill,
-                        color: Color(0xFF007AFF),
-                        size: 13,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      "Notifikasi Terbaru",
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                  ],
-                ),
-                BouncyTouchWrapper(
-                  scaleFactor: 0.82,
-                  onTap: () => _toggleNotifMorph(false),
-                  child: Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      color: secondaryTextColor.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      CupertinoIcons.xmark,
-                      color: secondaryTextColor,
-                      size: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // Card Preview: Notifikasi Transaksi Terakhir / Status Auto-Detect
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.white.withValues(alpha: 0.50),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : const Color(0xFF0F172A).withValues(alpha: 0.08),
-                  width: 0.8,
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: (latestTx != null &&
-                              latestTx.type == TransactionType.income)
-                          ? const Color(0xFF34C759).withValues(alpha: 0.15)
-                          : const Color(0xFF007AFF).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      (latestTx != null &&
-                              latestTx.type == TransactionType.income)
-                          ? CupertinoIcons.arrow_down_circle_fill
-                          : CupertinoIcons.tray_arrow_down_fill,
-                      color: (latestTx != null &&
-                              latestTx.type == TransactionType.income)
-                          ? const Color(0xFF34C759)
-                          : const Color(0xFF007AFF),
-                      size: 19,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          latestTx != null
-                              ? "${latestTx.type == TransactionType.income ? '+' : '-'} Rp ${NumberFormat('#,##0', 'id_ID').format(latestTx.amount)}"
-                              : "Auto-Catat Notif Siap",
-                          style: TextStyle(
-                            color: textColor,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.2,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          latestTx != null
-                              ? "${(latestTx.note != null && latestTx.note!.isNotEmpty) ? latestTx.note : latestTx.category} • Auto-catat aktif"
-                              : "Membaca SMS Bank & Notifikasi E-Wallet",
-                          style: TextStyle(
-                            color: secondaryTextColor,
-                            fontSize: 10.5,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF34C759).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: const Text(
-                      "Aktif",
-                      style: TextStyle(
-                        color: Color(0xFF34C759),
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            // Hairline Divider
-            Divider(
-              height: 1,
-              thickness: 0.5,
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.black.withValues(alpha: 0.08),
-            ),
-            const SizedBox(height: 8),
-
-            // Footer Button: Buka Notifikasi Lainnya & Scanner
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                _toggleNotifMorph(false);
-                widget.onOpenAutoNotif?.call();
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF007AFF).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: const Icon(
-                        CupertinoIcons.list_bullet_below_rectangle,
-                        color: Color(0xFF007AFF),
-                        size: 14,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        "Lihat Notifikasi Lainnya",
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                    ),
-                    Icon(
-                      CupertinoIcons.chevron_forward,
-                      color: secondaryTextColor.withValues(alpha: 0.6),
-                      size: 13,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  ),
-);
-  }
-
-  Widget _buildBentoGrid(Color textColor, Color secondaryTextColor) {
-    final topExpense = _topExpenseCategory;
-    final ratio = _savingsRatio;
-    final isSurplus = ratio >= 50;
-
-    final systemGreen = widget.isDark
-        ? const Color(0xFF30D158)
-        : const Color(0xFF34C759);
-    final systemOrange = widget.isDark
-        ? const Color(0xFFFF9F0A)
-        : const Color(0xFFFF9500);
-    final systemBlue = widget.isDark
-        ? const Color(0xFF0A84FF)
-        : const Color(0xFF007AFF);
-
-    final healthColor = isSurplus ? systemGreen : systemOrange;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── BENTO CARD KIRI (PROMINENT CASHFLOW HEALTH) ──
-          Expanded(
-            flex: 5,
-            child: GlassCard(
-              isDark: widget.isDark,
-              borderRadius: 22,
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // Jewel Squircle Badge Icon
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              healthColor.withValues(alpha: widget.isDark ? 0.24 : 0.16),
-                              healthColor.withValues(alpha: widget.isDark ? 0.12 : 0.06),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: healthColor.withValues(alpha: widget.isDark ? 0.32 : 0.22),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Icon(
-                          CupertinoIcons.arrow_up_right_circle_fill,
-                          color: healthColor,
-                          size: 16,
-                        ),
-                      ),
-                      // Surplus / Defisit Pill Badge
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                        decoration: BoxDecoration(
-                          color: healthColor.withValues(alpha: widget.isDark ? 0.16 : 0.10),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: healthColor.withValues(alpha: widget.isDark ? 0.26 : 0.18),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Text(
-                          isSurplus ? "Surplus" : "Defisit",
-                          style: TextStyle(
-                            color: healthColor,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    "$ratio%",
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 28,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.8,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    "Tabungan Terjaga",
-                    style: TextStyle(
-                      color: secondaryTextColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: ratio / 100.0,
-                      minHeight: 4.5,
-                      backgroundColor: widget.isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : const Color(0xFF0F172A).withValues(alpha: 0.06),
-                      valueColor: AlwaysStoppedAnimation<Color>(healthColor),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(width: 10),
-
-          // ── BENTO CARD KANAN (2 KARTU VERTIKAL MODULAR ALA APPLE) ──
-          Expanded(
-            flex: 5,
-            child: Column(
-              children: [
-                // Kartu Pengeluaran Terbanyak
-                GlassCard(
-                  isDark: widget.isDark,
-                  borderRadius: 20,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              systemOrange.withValues(alpha: widget.isDark ? 0.24 : 0.16),
-                              systemOrange.withValues(alpha: widget.isDark ? 0.12 : 0.06),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: systemOrange.withValues(alpha: widget.isDark ? 0.32 : 0.22),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Icon(
-                          CupertinoIcons.flame_fill,
-                          color: systemOrange,
-                          size: 15,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              "Pengeluaran Top",
-                              style: TextStyle(
-                                color: secondaryTextColor,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 1.5),
-                            Text(
-                              topExpense.value > 0 ? topExpense.key : "Belum ada",
-                              style: TextStyle(
-                                color: textColor,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 10),
-
-                // Kartu Status Auto-Notif E-Wallet / Bank
-                BouncyTouchWrapper(
-                  scaleFactor: 0.96,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    widget.onOpenAutoNotif?.call();
-                  },
-                  child: GlassCard(
-                    isDark: widget.isDark,
-                    borderRadius: 20,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(7),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                systemBlue.withValues(alpha: widget.isDark ? 0.24 : 0.16),
-                                systemBlue.withValues(alpha: widget.isDark ? 0.12 : 0.06),
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: systemBlue.withValues(alpha: widget.isDark ? 0.32 : 0.22),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Icon(
-                            CupertinoIcons.device_phone_portrait,
-                            color: systemBlue,
-                            size: 15,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                "Auto-Catat Notif",
-                                style: TextStyle(
-                                  color: secondaryTextColor,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 1.5),
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: systemGreen,
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: systemGreen.withValues(alpha: 0.5),
-                                          blurRadius: 4,
-                                          spreadRadius: 0.5,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Expanded(
-                                    child: Text(
-                                      "Siap Deteksi",
-                                      style: TextStyle(
-                                        color: textColor,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.2,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildTransactionRow(
     TransactionModel tx, {
     required Color textColor,
-    required Color secondaryTextColor,
   }) {
     final isIncome = tx.type == TransactionType.income;
     final incomeColor = widget.isDark
@@ -1169,32 +461,29 @@ class _DashboardViewState extends State<_DashboardView> {
         HapticFeedback.mediumImpact();
         widget.onDeleteTransaction(tx.id);
       },
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 22),
-        color: const Color(0xFFFF3B30),
-        child: const Icon(
-          CupertinoIcons.trash_fill,
-          color: Colors.white,
-          size: 20,
-        ),
-      ),
+      background: buildSwipeDeleteBackground(),
       child: BouncyTouchWrapper(
         scaleFactor: 0.98,
-        onTap: widget.onNavigateToHistory,
+        onTap: () => TransactionDetailSheet.show(
+          context,
+          transaction: tx,
+          isDark: widget.isDark,
+          onDelete: () => widget.onDeleteTransaction(tx.id),
+          onViewAllHistory: widget.onNavigateToHistory,
+        ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10.5),
           child: Row(
             children: [
               // Category Icon (Apple Wallet Neutral Frosted Squircle + Tinted Glyph)
               Container(
-                width: 44,
-                height: 44,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
                   color: widget.isDark
                       ? Colors.white.withValues(alpha: 0.065)
                       : const Color(0xFF0F172A).withValues(alpha: 0.045),
-                  borderRadius: BorderRadius.circular(13.5),
+                  borderRadius: BorderRadius.circular(12.5),
                   border: Border.all(
                     color: widget.isDark
                         ? Colors.white.withValues(alpha: 0.08)
@@ -1205,40 +494,23 @@ class _DashboardViewState extends State<_DashboardView> {
                 child: Icon(
                   tx.categoryIcon,
                   color: tx.categoryColor,
-                  size: 21,
+                  size: 19,
                 ),
               ),
               const SizedBox(width: 13),
 
-              // Title & Subtitle Ringkas (Tidak Kepotong ...)
+              // Nama / Merchant murni 1 baris (detail kategori & tanggal di Struk / Riwayat)
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      tx.title,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
-                    const SizedBox(height: 2.5),
-                    Text(
-                      "${tx.category} • ${_formatRelTime(tx.date)}",
-                      style: TextStyle(
-                        color: secondaryTextColor,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w400,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
-                  ],
+                child: Text(
+                  tx.title,
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
                 ),
               ),
 
@@ -1285,13 +557,20 @@ class _DashboardViewState extends State<_DashboardView> {
 
           // 1. Title Placeholder
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _ShimmerBone(width: 190, height: 14, isDark: isDark),
-                const SizedBox(height: 6),
-                _ShimmerBone(width: 140, height: 34, isDark: isDark),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _ShimmerBone(width: 96, height: 14, isDark: isDark),
+                    const SizedBox(height: 6),
+                    _ShimmerBone(width: 140, height: 34, isDark: isDark),
+                  ],
+                ),
+                _ShimmerBone(width: 96, height: 30, borderRadius: 100, isDark: isDark),
               ],
             ),
           ),
@@ -1301,57 +580,15 @@ class _DashboardViewState extends State<_DashboardView> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: _ShimmerBone(
               width: double.infinity,
-              height: 236,
-              borderRadius: 28,
+              height: 196,
+              borderRadius: 26,
               isDark: isDark,
             ),
           ),
 
           const SizedBox(height: 18),
 
-          // 3. Bento Grid Placeholder
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: _ShimmerBone(
-                    width: double.infinity,
-                    height: 140,
-                    borderRadius: 24,
-                    isDark: isDark,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 5,
-                  child: Column(
-                    children: [
-                      _ShimmerBone(
-                        width: double.infinity,
-                        height: 65,
-                        borderRadius: 20,
-                        isDark: isDark,
-                      ),
-                      const SizedBox(height: 10),
-                      _ShimmerBone(
-                        width: double.infinity,
-                        height: 65,
-                        borderRadius: 20,
-                        isDark: isDark,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 24),
-
-          // 4. Section Title Placeholder
+          // 3. Section Title Placeholder
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
@@ -1365,10 +602,10 @@ class _DashboardViewState extends State<_DashboardView> {
 
           const SizedBox(height: 12),
 
-          // 5. Inset Transaction List Skeleton
+          // 5. Inset Transaction List Skeleton (Single-line Apple Wallet Style)
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 16),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
               color: isDark
                   ? Colors.white.withValues(alpha: 0.04)
@@ -1383,27 +620,21 @@ class _DashboardViewState extends State<_DashboardView> {
             child: Column(
               children: List.generate(3, (index) {
                 return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.symmetric(vertical: 9),
                   child: Row(
                     children: [
                       _ShimmerBone(
-                        width: 42,
-                        height: 42,
-                        borderRadius: 13,
+                        width: 40,
+                        height: 40,
+                        borderRadius: 12.5,
                         isDark: isDark,
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 13),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _ShimmerBone(width: 120, height: 14, isDark: isDark),
-                            const SizedBox(height: 6),
-                            _ShimmerBone(width: 80, height: 10, isDark: isDark),
-                          ],
-                        ),
+                        child: _ShimmerBone(width: 140, height: 14, isDark: isDark),
                       ),
-                      _ShimmerBone(width: 70, height: 16, isDark: isDark),
+                      const SizedBox(width: 12),
+                      _ShimmerBone(width: 76, height: 16, isDark: isDark),
                     ],
                   ),
                 );

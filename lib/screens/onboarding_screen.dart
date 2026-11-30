@@ -16,7 +16,7 @@ import 'main_tab_screen.dart';
 class OnboardingScreen extends StatefulWidget {
   final bool isDark;
 
-  const OnboardingScreen({super.key, this.isDark = true});
+  const OnboardingScreen({super.key, this.isDark = false});
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -97,7 +97,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final buttonAnim = _createIntervalAnimation(0.65, 1.0);
 
     return Scaffold(
-      backgroundColor: _isDark ? const Color(0xFF060912) : const Color(0xFFF6F8FC),
+      backgroundColor: _isDark ? SakuTheme.darkBg : SakuTheme.lightBg,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -119,9 +119,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
           // Lapisan Frosted Diffusion Halus (Mencairkan Warna Jadi Aurora Sutra)
           Positioned.fill(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 70, sigmaY: 70),
-              child: const SizedBox.expand(),
+            child: IgnorePointer(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 70, sigmaY: 70),
+                child: const SizedBox.expand(),
+              ),
             ),
           ),
 

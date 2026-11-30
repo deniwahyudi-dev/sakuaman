@@ -23,17 +23,62 @@ class SakuTheme {
   static const Color lightPillBg = Color(0xFFE2E8F0);
   static const Color lightPillBgActive = Color(0xFF0F172A);
 
-  // iOS Clean Dark Mode (Apple Pure OLED Black & Smoked Charcoal Gray 6)
-  static const Color darkBg = Color(0xFF000000);
-  static const Color darkCard = Color(0xFF1C1C1E);
-  static const Color darkCardBorder = Color(0xFF2C2C2E);
-  static const Color darkCardBorderSpecular = Color(0xFF3A3A3C);
+  // iOS Clean Dark Mode (Apple Midnight Sapphire & Smoked Slate Surfaces)
+  static const Color darkBg = Color(0xFF03050D);
+  static const Color darkCard = Color(0xFF131622);
+  static const Color darkCardElevated = Color(0xFF1C2032);
+  static const Color darkCardBorder = Color(0xFF282E42);
+  static const Color darkCardBorderSpecular = Color(0xFF38405C);
   static const Color darkTextPrimary = Color(0xFFFFFFFF);
   static const Color darkTextSecondary = Color(0xFF8E8E93);
-  static const Color darkPillBg = Color(0xFF2C2C2E);
+  static const Color darkPillBg = Color(0xFF202536);
   static const Color darkPillBgActive = Color(0xFFFFFFFF);
 
-  static ThemeData getTheme({required bool isDark}) {
+  /// Dekorasi kartu inset grouped seragam ala Apple iOS (elevasi tonal halus di Dark Mode).
+  static BoxDecoration groupedCardDecoration({
+    required bool isDark,
+    double borderRadius = 22,
+    double darkOpacity = 0.78,
+    double lightOpacity = 0.82,
+  }) {
+    return BoxDecoration(
+      color: isDark
+          ? darkCard.withValues(alpha: darkOpacity)
+          : Colors.white.withValues(alpha: lightOpacity),
+      borderRadius: BorderRadius.circular(borderRadius),
+      border: Border.all(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.095)
+            : Colors.white,
+        width: isDark ? 0.8 : 1.2,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: isDark
+              ? Colors.black.withValues(alpha: 0.45)
+              : const Color(0xFF0F172A).withValues(alpha: 0.05),
+          blurRadius: 20,
+          offset: const Offset(0, 4),
+        ),
+        if (!isDark)
+          BoxShadow(
+            color: Colors.white.withValues(alpha: 0.8),
+            blurRadius: 1,
+            offset: const Offset(0, 0.5),
+          ),
+      ],
+    );
+  }
+
+  static final ThemeData _darkTheme = _buildTheme(isDark: true);
+  static final ThemeData _lightTheme = _buildTheme(isDark: false);
+
+  /// Mengembalikan instance [ThemeData] ter-cache agar widget [Theme] di root screen
+  /// tidak memicu [InheritedElement.notifyClients] berulang tiap kali `setState` berjalan.
+  static ThemeData getTheme({required bool isDark}) =>
+      isDark ? _darkTheme : _lightTheme;
+
+  static ThemeData _buildTheme({required bool isDark}) {
     final bg = isDark ? darkBg : lightBg;
     final card = isDark ? darkCard : lightCard;
     final textPrim = isDark ? darkTextPrimary : lightTextPrimary;

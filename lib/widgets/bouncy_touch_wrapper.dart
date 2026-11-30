@@ -79,7 +79,6 @@ class _BouncyTouchWrapperState extends State<BouncyTouchWrapper>
     if (_isPressed) {
       _isPressed = false;
       _controller.reverse();
-      widget.onTap?.call();
     }
   }
 
@@ -94,9 +93,18 @@ class _BouncyTouchWrapperState extends State<BouncyTouchWrapper>
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: widget.behavior,
-      onTapDown: _handleTapDown,
-      onTapUp: _handleTapUp,
-      onTapCancel: _handleTapCancel,
+      onTapDown: widget.onTap != null ? _handleTapDown : null,
+      onTapUp: widget.onTap != null ? _handleTapUp : null,
+      onTapCancel: widget.onTap != null ? _handleTapCancel : null,
+      onTap: widget.onTap != null
+          ? () {
+              if (_isPressed) {
+                _isPressed = false;
+                _controller.reverse();
+              }
+              widget.onTap?.call();
+            }
+          : null,
       onLongPress: widget.onLongPress != null
           ? () {
               if (widget.enableHaptic) {

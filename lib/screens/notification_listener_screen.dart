@@ -29,7 +29,7 @@ class NotificationListenerScreen extends StatefulWidget {
 
 class _NotificationListenerScreenState extends State<NotificationListenerScreen> {
   bool _isServiceEnabled = false; // Default off, will request permission when turned on
-  bool _isInteractingTopBar = false;
+  final ValueNotifier<bool> _isInteractingTopBar = ValueNotifier<bool>(false);
   final TextEditingController _customNotifController = TextEditingController();
   final NativeNotificationService _nativeService = NativeNotificationService();
 
@@ -143,6 +143,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
   @override
   void dispose() {
     _toastTimer?.cancel();
+    _isInteractingTopBar.dispose();
     _customNotifController.dispose();
     // PERBAIKAN PENTING: Jangan matikan service listener di sini.
     // Service background harus tetap aktif mendengarkan notifikasi m-banking
@@ -288,35 +289,15 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
         isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
 
     final double statusBarHeight = MediaQuery.paddingOf(context).top;
+    final double bottomInset = MediaQuery.paddingOf(context).bottom;
     final double topIslandPadding = statusBarHeight > 0 ? statusBarHeight + 6 : 8.0;
 
-    // Formula Kaca Kristal Standar iOS
-    final pillGlassStyle = LiquidGlassStyle(
+    // Selaras dengan kapsul kaca cair Saku v2 (Light Mode Only)
+    final LiquidGlassStyle pillGlassStyle =
+        LiquidGlassTabBar.defaultStyle.copyWith(
       shape: const LiquidGlassShape.continuousRoundedRectangle(
-        cornerRadius: 18,
-      ),
-      color: isDark
-          ? const Color(0xFF0F1626).withValues(alpha: 0.75)
-          : Colors.white.withValues(alpha: 0.85),
-      blur: 20.0,
-      refractionIndex: 1.15,
-      refractionWidth: 10.0,
-      magnification: 1.0,
-      dispersion: 0.2,
-      specular: LiquidGlassLight.specular(
-        thickness: 3.0,
-        intensity: isDark ? 1.10 : 1.15,
-      ),
-      glow: LiquidGlassLight.glow(
-        thickness: 5.0,
-        intensity: isDark ? 0.15 : 0.20,
-        color: const Color(0xFF007AFF),
-      ),
-      shadow: LiquidGlassShadow(
-        blur: 12,
-        opacity: isDark ? 0.25 : 0.08,
-        color: Colors.black,
-        offset: const Offset(0, 4),
+        cornerRadius: 19,
+        clipQuality: LiquidGlassClipQuality.exact,
       ),
     );
 
@@ -358,10 +339,12 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
             fit: StackFit.expand,
             children: [
           // ── KONTEN SCROLLABLE DI BAWAH KACA (FLOWS UNDERNEATH PINNED TOP BAR) ──
-          CustomScrollView(
-            physics: _isInteractingTopBar
-                ? const NeverScrollableScrollPhysics()
-                : const BouncingScrollPhysics(),
+          ValueListenableBuilder<bool>(
+            valueListenable: _isInteractingTopBar,
+            builder: (context, isInteracting, _) => CustomScrollView(
+              physics: isInteracting
+                  ? const NeverScrollableScrollPhysics()
+                  : const BouncingScrollPhysics(),
             slivers: [
               // Spacer di bawah floating islands
               SliverToBoxAdapter(
@@ -406,28 +389,28 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                 ),
               ),
 
-              // ── 3. SUPPORTED CHANNELS RIBBON (BANK & E-WALLET LOGOS) ──
+              // ── 3. SUPPORTED CHANNELS RIBBON (APPLE UPPERCASE SECTION) ──
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        "Bank & E-Wallet Terhubung",
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      Text(
-                        "6 Saluran Aktif",
+                        "SALURAN TERHUBUNG",
                         style: TextStyle(
                           color: secondaryTextColor,
                           fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      Text(
+                        "6 Aktif",
+                        style: TextStyle(
+                          color: secondaryTextColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
@@ -437,7 +420,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
 
               SliverToBoxAdapter(
                 child: SizedBox(
-                  height: 40,
+                  height: 38,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -454,17 +437,17 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                 ),
               ),
 
-              // ── 4. SIMULATOR PRESET LIST (GROUPED INSET GLASS CONTAINER) ──
+              // ── 4. SIMULATOR PRESET LIST (APPLE INSET GROUPED) ──
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
                   child: Text(
-                    "Simulasi Notifikasi Masuk",
+                    "SIMULASI NOTIFIKASI",
                     style: TextStyle(
-                      color: textColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
+                      color: secondaryTextColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
                     ),
                   ),
                 ),
@@ -472,22 +455,22 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
 
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                   child: _buildGroupedPresetsCard(isDark, textColor, secondaryTextColor),
                 ),
               ),
 
-              // ── 5. MANUAL NOTIFICATION TESTER (GROUPED INSET CONTAINER) ──
+              // ── 5. MANUAL NOTIFICATION TESTER (APPLE INSET GROUPED) ──
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
                   child: Text(
-                    "Uji Teks Notifikasi Kustom",
+                    "UJI TEKS KUSTOM",
                     style: TextStyle(
-                      color: textColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
+                      color: secondaryTextColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
                     ),
                   ),
                 ),
@@ -495,7 +478,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
 
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                   child: _buildCustomTesterCard(isDark, textColor, secondaryTextColor),
                 ),
               ),
@@ -503,32 +486,35 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
               // ── 6. 100% ON-DEVICE PRIVACY GUARANTEE FOOTER ──
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 130),
+                  padding: EdgeInsets.fromLTRB(16, 18, 16, 40 + bottomInset),
                   child: _buildPrivacyCard(isDark, textColor, secondaryTextColor),
                 ),
               ),
             ],
+            ),
           ),
 
-          // ── FLOATING TOP STATUS VIGNETTE (PROGRESSIVE BLUR ALA APPLE IOS) ──
+          // ── FLOATING TOP STATUS VIGNETTE (SECUKUP AREA STATUS BAR & BACK PILL) ──
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: (statusBarHeight > 0 ? statusBarHeight : 44) + 84,
-            child: LiquidGlassScrollEdge(
-              edge: LiquidGlassEdge.top,
-              style: LiquidGlassScrollEdgeStyle.soft,
-              blur: 12,
-              blurCurve: Curves.easeInQuart,
-              curve: Curves.easeOutCubic,
-              color: isDark
-                  ? Colors.black.withValues(alpha: 0.50)
-                  : Colors.white.withValues(alpha: 0.45),
+            height: (statusBarHeight > 0 ? statusBarHeight : 44) + 50,
+            child: IgnorePointer(
+              child: LiquidGlassScrollEdge(
+                edge: LiquidGlassEdge.top,
+                style: LiquidGlassScrollEdgeStyle.soft,
+                blur: 8.5,
+                blurCurve: Curves.easeInQuart,
+                curve: Curves.easeOutCubic,
+                color: isDark
+                    ? Colors.black.withValues(alpha: 0.42)
+                    : const Color(0xFFF6F8FC).withValues(alpha: 0.65),
+              ),
             ),
           ),
 
-          // ── PINNED FLOATING LIQUID ISLANDS (TOP CONTROLS) ──
+          // ── PINNED TOP BACK PILL (< Kembali ALA IOS 26 TANPA PILL DUPLIKAT) ──
           Positioned(
             top: 0,
             left: 0,
@@ -536,131 +522,65 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
             child: Listener(
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) {
-                if (!_isInteractingTopBar) {
-                  setState(() => _isInteractingTopBar = true);
+                if (!_isInteractingTopBar.value) {
+                  _isInteractingTopBar.value = true;
                 }
               },
               onPointerUp: (_) {
-                if (_isInteractingTopBar) {
-                  setState(() => _isInteractingTopBar = false);
+                if (_isInteractingTopBar.value) {
+                  _isInteractingTopBar.value = false;
                 }
               },
               onPointerCancel: (_) {
-                if (_isInteractingTopBar) {
-                  setState(() => _isInteractingTopBar = false);
+                if (_isInteractingTopBar.value) {
+                  _isInteractingTopBar.value = false;
                 }
               },
               child: Padding(
-                padding: EdgeInsets.fromLTRB(20, topIslandPadding, 20, 6),
-                child: SizedBox(
-                  height: 38,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      // Pojok Kiri Atas: Floating Liquid Pill [ < Kembali ]
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        width: 112,
-                        height: 38,
-                        child: LiquidGlassLens(
-                          style: pillGlassStyle,
-                          touch: jellyTouch,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              Navigator.of(context).pop();
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              child: Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        CupertinoIcons.chevron_left,
-                                        color: Color(0xFF007AFF),
-                                        size: 16,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        "Kembali",
-                                        style: TextStyle(
-                                          color: textColor,
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -0.2,
-                                        ),
-                                      ),
-                                    ],
+                padding: EdgeInsets.fromLTRB(16, topIslandPadding, 16, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 108,
+                    height: 38,
+                    child: LiquidGlassLens(
+                      style: pillGlassStyle,
+                      touch: jellyTouch,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.of(context).pop();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Center(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  CupertinoIcons.chevron_left,
+                                  color: isDark
+                                      ? const Color(0xFF0A84FF)
+                                      : const Color(0xFF007AFF),
+                                  size: 16,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  "Kembali",
+                                  style: TextStyle(
+                                    color: textColor,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: -0.2,
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-
-                      // Pojok Kanan Atas: Interactive Toggle Badge [ 🟢 Siaga / ⚪ Jeda ]
-                      Positioned(
-                        right: 0,
-                        top: 0,
-                        width: 126,
-                        height: 38,
-                        child: LiquidGlassLens(
-                          style: pillGlassStyle,
-                          touch: jellyTouch,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _toggleNativeService(!_isServiceEnabled),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              child: Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: BoxDecoration(
-                                          color: _isServiceEnabled
-                                              ? const Color(0xFF34C759)
-                                              : const Color(0xFF8E8E93),
-                                          shape: BoxShape.circle,
-                                          boxShadow: [
-                                            if (_isServiceEnabled)
-                                              BoxShadow(
-                                                color: const Color(0xFF34C759)
-                                                    .withValues(alpha: 0.6),
-                                                blurRadius: 6,
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        _isServiceEnabled ? "Siaga Aktif" : "Dijeda",
-                                        style: TextStyle(
-                                          color: textColor,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -0.2,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -685,137 +605,131 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
   // ── WIDGET: HERO LISTENER RADAR CARD ──
   Widget _buildHeroListenerCard(
       bool isDark, Color textColor, Color secondaryTextColor) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF0F1626).withValues(alpha: 0.70)
-                : Colors.white.withValues(alpha: 0.80),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.white.withValues(alpha: 0.75),
-              width: 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.35)
-                    : const Color(0xFF0F172A).withValues(alpha: 0.06),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  // Glowing Radar Beacon Avatar
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: (_isServiceEnabled
-                              ? const Color(0xFF34C759)
-                              : const Color(0xFF8E8E93))
-                          .withValues(alpha: isDark ? 0.18 : 0.12),
-                      border: Border.all(
+    final activeGreen =
+        isDark ? const Color(0xFF30D158) : const Color(0xFF34C759);
+
+    return Container(
+      decoration: SakuTheme.groupedCardDecoration(
+        isDark: isDark,
+        borderRadius: 24,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    // Glowing Radar Beacon Avatar
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
                         color: (_isServiceEnabled
-                                ? const Color(0xFF34C759)
+                                ? activeGreen
                                 : const Color(0xFF8E8E93))
-                            .withValues(alpha: 0.35),
-                        width: 1.2,
-                      ),
-                    ),
-                    child: Center(
-                      child: Icon(
-                        _isServiceEnabled
-                            ? CupertinoIcons.bell_fill
-                            : CupertinoIcons.bell_slash_fill,
-                        color: _isServiceEnabled
-                            ? const Color(0xFF34C759)
-                            : const Color(0xFF8E8E93),
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          "Listener Notifikasi",
-                          style: TextStyle(
-                            color: textColor,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.3,
-                          ),
+                            .withValues(alpha: isDark ? 0.16 : 0.12),
+                        border: Border.all(
+                          color: (_isServiceEnabled
+                                  ? activeGreen
+                                  : const Color(0xFF8E8E93))
+                              .withValues(alpha: isDark ? 0.28 : 0.30),
+                          width: 0.9,
                         ),
-                        const SizedBox(height: 3),
-                        Text(
+                      ),
+                      child: Center(
+                        child: Icon(
                           _isServiceEnabled
-                              ? "Siaga • Membaca BCA, Mandiri, GoPay dll"
-                              : "Layanan Nonaktif",
-                          style: TextStyle(
-                            color: _isServiceEnabled
-                                ? const Color(0xFF34C759)
-                                : secondaryTextColor,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
+                              ? CupertinoIcons.bell_fill
+                              : CupertinoIcons.bell_slash_fill,
+                          color: _isServiceEnabled
+                              ? activeGreen
+                              : const Color(0xFF8E8E93),
+                          size: 22,
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                  CupertinoSwitch(
-                    value: _isServiceEnabled,
-                    activeTrackColor: const Color(0xFF34C759),
-                    onChanged: (val) => _toggleNativeService(val),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Divider(
-                height: 0.5,
-                thickness: 0.5,
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.10)
-                    : const Color(0xFF0F172A).withValues(alpha: 0.08),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _buildMiniBadge(
-                    icon: CupertinoIcons.sparkles,
-                    label: "On-Device AI",
-                    color: secondaryTextColor,
-                    textColor: textColor,
-                  ),
-                  _buildMiniBadge(
-                    icon: CupertinoIcons.lock_shield_fill,
-                    label: "100% Privat",
-                    color: secondaryTextColor,
-                    textColor: textColor,
-                  ),
-                  _buildMiniBadge(
-                    icon: CupertinoIcons.checkmark_seal_fill,
-                    label: "Bebas Biaya",
-                    color: secondaryTextColor,
-                    textColor: textColor,
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 13),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            "Listener Notifikasi",
+                            style: TextStyle(
+                              color: textColor,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.3,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2.5),
+                          Text(
+                            _isServiceEnabled
+                                ? "Memantau m-Banking & E-Wallet"
+                                : "Aktifkan untuk deteksi otomatis",
+                            style: TextStyle(
+                              color: _isServiceEnabled
+                                  ? activeGreen
+                                  : secondaryTextColor,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.1,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    CupertinoSwitch(
+                      value: _isServiceEnabled,
+                      activeTrackColor: activeGreen,
+                      onChanged: (val) => _toggleNativeService(val),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Divider(
+                  height: 1,
+                  thickness: 0.5,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : const Color(0xFF3C3C43).withValues(alpha: 0.12),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _buildMiniBadge(
+                      icon: CupertinoIcons.sparkles,
+                      label: "On-Device AI",
+                      color: secondaryTextColor,
+                      textColor: textColor,
+                    ),
+                    _buildMiniBadge(
+                      icon: CupertinoIcons.lock_shield_fill,
+                      label: "100% Privat",
+                      color: secondaryTextColor,
+                      textColor: textColor,
+                    ),
+                    _buildMiniBadge(
+                      icon: CupertinoIcons.checkmark_seal_fill,
+                      label: "Bebas Biaya",
+                      color: secondaryTextColor,
+                      textColor: textColor,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -831,12 +745,12 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, color: color, size: 14),
+        Icon(icon, color: color, size: 13.5),
         const SizedBox(width: 5),
         Text(
           label,
           style: TextStyle(
-            color: textColor.withValues(alpha: 0.85),
+            color: textColor.withValues(alpha: 0.80),
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
           ),
@@ -852,21 +766,21 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF0F1626).withValues(alpha: 0.60)
-            : Colors.white.withValues(alpha: 0.85),
+            ? SakuTheme.darkCard.withValues(alpha: 0.88)
+            : Colors.white.withValues(alpha: 0.88),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : const Color(0xFFE2E8F0),
-          width: 0.8,
+              ? Colors.white.withValues(alpha: 0.065)
+              : Colors.black.withValues(alpha: 0.05),
+          width: 0.75,
         ),
         boxShadow: [
           if (!isDark)
             BoxShadow(
               color: const Color(0xFF0F172A).withValues(alpha: 0.03),
-              blurRadius: 4,
-              offset: const Offset(0, 1),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
         ],
       ),
@@ -888,6 +802,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
               color: isDark ? Colors.white : const Color(0xFF0F172A),
               fontSize: 12,
               fontWeight: FontWeight.w600,
+              letterSpacing: -0.1,
             ),
           ),
         ],
@@ -898,32 +813,12 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
   // ── WIDGET: GROUPED INSET PRESETS CONTAINER ──
   Widget _buildGroupedPresetsCard(
       bool isDark, Color textColor, Color secondaryTextColor) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF0F1626).withValues(alpha: 0.65)
-                : Colors.white.withValues(alpha: 0.75),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.white.withValues(alpha: 0.70),
-              width: 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.35)
-                    : const Color(0xFF0F172A).withValues(alpha: 0.05),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+    return Container(
+      decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
           child: Column(
             children: [
               for (int i = 0; i < _samplePresets.length; i++) ...[
@@ -934,14 +829,15 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                   secondaryTextColor,
                 ),
                 if (i < _samplePresets.length - 1)
-                  Divider(
-                    height: 0.5,
-                    thickness: 0.5,
-                    indent: 62,
-                    endIndent: 16,
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.08)
-                        : const Color(0xFF0F172A).withValues(alpha: 0.06),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 70, right: 16),
+                    child: Divider(
+                      height: 1,
+                      thickness: 0.5,
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : const Color(0xFF3C3C43).withValues(alpha: 0.12),
+                    ),
                   ),
               ],
             ],
@@ -964,36 +860,34 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
     final amountFormatted = preset["amountFormatted"] as String;
     final tag = preset["tag"] as String;
     final isIncome = preset["isIncome"] as bool;
+    final incomeColor =
+        isDark ? const Color(0xFF30D158) : const Color(0xFF34C759);
 
     return BouncyTouchWrapper(
       scaleFactor: 0.98,
       onTap: () => _testPreset(preset),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
-            // Bank Brand Icon Container
+            // Apple Frosted Tinted Squircle Brand Icon
             Container(
-              width: 38,
-              height: 38,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF192234)
-                    : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(12),
+                color: brandColor.withValues(alpha: isDark ? 0.15 : 0.10),
+                borderRadius: BorderRadius.circular(13),
                 border: Border.all(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : const Color(0xFFE2E8F0),
-                  width: 0.8,
+                  color: brandColor.withValues(alpha: isDark ? 0.25 : 0.16),
+                  width: 0.75,
                 ),
               ),
               child: Center(
-                child: Icon(icon, color: brandColor, size: 18),
+                child: Icon(icon, color: brandColor, size: 19),
               ),
             ),
             const SizedBox(width: 12),
-            // Merchant & Source Details
+            // Merchant & Source Details (1 baris bersih, zero ragged wrap)
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1002,38 +896,40 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                     merchant,
                     style: TextStyle(
                       color: textColor,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
                       letterSpacing: -0.2,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 2.5),
                   Text(
                     "$source • $tag • ${preset['time']}",
                     style: TextStyle(
                       color: secondaryTextColor,
                       fontSize: 12,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w400,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
             ),
-            // Amount & Action Hint
+            const SizedBox(width: 10),
+            // Amount (Tabular Figures) & Test Hint
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
                   amountFormatted,
                   style: TextStyle(
-                    color: isIncome
-                        ? const Color(0xFF34C759)
-                        : (isDark ? Colors.white : const Color(0xFF0F172A)),
-                    fontSize: 13.5,
+                    color: isIncome ? incomeColor : textColor,
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.2,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1051,7 +947,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                     const SizedBox(width: 2),
                     Icon(
                       CupertinoIcons.chevron_forward,
-                      color: secondaryTextColor.withValues(alpha: 0.5),
+                      color: secondaryTextColor.withValues(alpha: 0.45),
                       size: 11,
                     ),
                   ],
@@ -1067,138 +963,126 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
   // ── WIDGET: CUSTOM TESTER CARD ──
   Widget _buildCustomTesterCard(
       bool isDark, Color textColor, Color secondaryTextColor) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: isDark
-                ? const Color(0xFF0F1626).withValues(alpha: 0.65)
-                : Colors.white.withValues(alpha: 0.75),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.white.withValues(alpha: 0.70),
-              width: 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.35)
-                    : const Color(0xFF0F172A).withValues(alpha: 0.05),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    "Input Teks Notifikasi",
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
+    final activeBlue =
+        isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
+
+    return Container(
+      decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      "Input Teks Notifikasi",
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
+                      ),
                     ),
-                  ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _pasteFromClipboard,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            CupertinoIcons.doc_on_clipboard,
-                            color: Color(0xFF007AFF),
-                            size: 13,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            "Tempel",
-                            style: TextStyle(
-                              color: Color(0xFF007AFF),
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _pasteFromClipboard,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              CupertinoIcons.doc_on_clipboard,
+                              color: activeBlue,
+                              size: 13.5,
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              CupertinoTextField(
-                controller: _customNotifController,
-                placeholder: "Contoh: Pembayaran QRIS di Starbucks Rp 55.000 sukses",
-                placeholderStyle: TextStyle(
-                  color: secondaryTextColor.withValues(alpha: 0.5),
-                  fontSize: 13,
-                ),
-                style: TextStyle(color: textColor, fontSize: 13),
-                maxLines: 3,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.black.withValues(alpha: 0.35)
-                      : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.10)
-                        : const Color(0xFFE2E8F0),
-                    width: 0.8,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              BouncyTouchWrapper(
-                scaleFactor: 0.96,
-                onTap: _testCustomInput,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF007AFF),
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF007AFF).withValues(alpha: 0.35),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        CupertinoIcons.sparkles,
-                        color: Colors.white,
-                        size: 16,
-                      ),
-                      SizedBox(width: 6),
-                      Text(
-                        "Jalankan Engine Parser",
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
+                            const SizedBox(width: 4),
+                            Text(
+                              "Tempel",
+                              style: TextStyle(
+                                color: activeBlue,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                CupertinoTextField(
+                  controller: _customNotifController,
+                  placeholder:
+                      "Contoh: Pembayaran QRIS di Starbucks Rp 55.000 sukses",
+                  placeholderStyle: TextStyle(
+                    color: secondaryTextColor.withValues(alpha: 0.55),
+                    fontSize: 13,
+                  ),
+                  style: TextStyle(color: textColor, fontSize: 13.5),
+                  maxLines: 3,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.black.withValues(alpha: 0.35)
+                        : const Color(0xFF767680).withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.065)
+                          : Colors.black.withValues(alpha: 0.04),
+                      width: 0.75,
+                    ),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                BouncyTouchWrapper(
+                  scaleFactor: 0.96,
+                  onTap: _testCustomInput,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    decoration: BoxDecoration(
+                      color: activeBlue,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: activeBlue.withValues(alpha: 0.30),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          CupertinoIcons.sparkles,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          "Jalankan Engine Parser",
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1212,14 +1096,14 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: isDark
-            ? const Color(0xFF0F1626).withValues(alpha: 0.50)
-            : Colors.white.withValues(alpha: 0.75),
+            ? SakuTheme.darkCard.withValues(alpha: 0.70)
+            : Colors.white.withValues(alpha: 0.72),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : const Color(0xFFE2E8F0),
-          width: 0.8,
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.black.withValues(alpha: 0.05),
+          width: 0.75,
         ),
       ),
       child: Row(
@@ -1228,7 +1112,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
           Icon(
             CupertinoIcons.lock_shield_fill,
             color: secondaryTextColor,
-            size: 20,
+            size: 19,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1241,6 +1125,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                     color: textColor,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
+                    letterSpacing: -0.1,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -1264,6 +1149,9 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
   Widget _buildDynamicToast(bool isDark, Color textColor) {
     final bool isError = _toastError != null;
     final tx = _detectedToast;
+    final accentColor = isError
+        ? const Color(0xFFFF3B30)
+        : (isDark ? const Color(0xFF30D158) : const Color(0xFF34C759));
 
     return GestureDetector(
       onTap: () {
@@ -1272,106 +1160,100 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
           _toastError = null;
         });
       },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF090D16).withValues(alpha: 0.90)
-                  : Colors.white.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: isError
-                    ? const Color(0xFFFF3B30).withValues(alpha: 0.5)
-                    : const Color(0xFF34C759).withValues(alpha: 0.5),
-                width: 1.0,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: (isError
-                          ? const Color(0xFFFF3B30)
-                          : const Color(0xFF34C759))
-                      .withValues(alpha: 0.25),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ],
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.08),
+              blurRadius: 20,
+              offset: const Offset(0, 6),
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: (isError
-                            ? const Color(0xFFFF3B30)
-                            : const Color(0xFF34C759))
-                        .withValues(alpha: 0.15),
-                  ),
-                  child: Center(
-                    child: Icon(
-                      isError
-                          ? CupertinoIcons.exclamationmark_circle_fill
-                          : CupertinoIcons.checkmark_circle_fill,
-                      color: isError
-                          ? const Color(0xFFFF3B30)
-                          : const Color(0xFF34C759),
-                      size: 18,
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? SakuTheme.darkCard.withValues(alpha: 0.92)
+                    : Colors.white.withValues(alpha: 0.94),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: accentColor.withValues(alpha: isDark ? 0.38 : 0.45),
+                  width: 0.9,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accentColor.withValues(alpha: 0.15),
+                    ),
+                    child: Center(
+                      child: Icon(
+                        isError
+                            ? CupertinoIcons.exclamationmark_circle_fill
+                            : CupertinoIcons.checkmark_circle_fill,
+                        color: accentColor,
+                        size: 18,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        isError
-                            ? "Peringatan Parser"
-                            : "⚡ Auto-Catat Berhasil!",
-                        style: TextStyle(
-                          color: isError
-                              ? const Color(0xFFFF3B30)
-                              : const Color(0xFF34C759),
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          isError
+                              ? "Peringatan Parser"
+                              : "Auto-Catat Berhasil",
+                          style: TextStyle(
+                            color: accentColor,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        isError
-                            ? _toastError!
-                            : "${tx?.title ?? ''} • ${tx?.source ?? ''}",
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                        const SizedBox(height: 1),
+                        Text(
+                          isError
+                              ? _toastError!
+                              : "${tx?.title ?? ''} • ${tx?.source ?? ''}",
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                if (!isError && tx != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    tx.formattedAmount,
-                    style: TextStyle(
-                      color: tx.type == TransactionType.income
-                          ? const Color(0xFF34C759)
-                          : (isDark ? Colors.white : const Color(0xFF0F172A)),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
+                      ],
                     ),
                   ),
+                  if (!isError && tx != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      tx.formattedAmount,
+                      style: TextStyle(
+                        color: tx.type == TransactionType.income
+                            ? accentColor
+                            : textColor,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

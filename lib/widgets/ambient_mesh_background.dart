@@ -9,11 +9,13 @@ import '../services/promotion_manager.dart';
 class AmbientMeshBackground extends StatefulWidget {
   final bool isDark;
   final Widget child;
+  final bool paused;
 
   const AmbientMeshBackground({
     super.key,
     required this.isDark,
     required this.child,
+    this.paused = false,
   });
 
   @override
@@ -24,21 +26,38 @@ class _AmbientMeshBackgroundState extends State<AmbientMeshBackground>
     with SingleTickerProviderStateMixin {
   late AnimationController _meshController;
 
+  bool get _shouldPause =>
+      widget.paused ||
+      (ProMotionManager.instance.isIdle.value &&
+          ProMotionManager.instance.isEngineEnabled.value);
+
   @override
   void initState() {
     super.initState();
     _meshController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 8),
-    )..repeat(reverse: true);
+    );
+    _syncMeshAnimation();
 
     ProMotionManager.instance.isIdle.addListener(_handleProMotionIdleChange);
   }
 
+  @override
+  void didUpdateWidget(covariant AmbientMeshBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.paused != widget.paused) {
+      _syncMeshAnimation();
+    }
+  }
+
   void _handleProMotionIdleChange() {
     if (!mounted) return;
-    if (ProMotionManager.instance.isIdle.value &&
-        ProMotionManager.instance.isEngineEnabled.value) {
+    _syncMeshAnimation();
+  }
+
+  void _syncMeshAnimation() {
+    if (_shouldPause) {
       if (_meshController.isAnimating) {
         _meshController.stop(canceled: false);
       }
@@ -59,7 +78,7 @@ class _AmbientMeshBackgroundState extends State<AmbientMeshBackground>
   @override
   Widget build(BuildContext context) {
     final bgColor = widget.isDark
-        ? const Color(0xFF000000)
+        ? const Color(0xFF03050D)
         : const Color(0xFFF6F8FC);
 
     return Scaffold(
@@ -77,8 +96,72 @@ class _AmbientMeshBackgroundState extends State<AmbientMeshBackground>
               final t = _meshController.value;
 
               if (widget.isDark) {
-                // Apple Pure OLED Black: Solid pitch black (#000000) canvas for true iOS depth & infinite contrast
-                return const SizedBox.shrink();
+                // Apple iOS 26 Midnight Nebula: dasar gelap mendalam dengan kolam cahaya
+                // Sapphire, Indigo, & Violet yang cukup bercahaya agar Liquid Glass benar-benar membiaskan warna.
+                return Stack(
+                  children: [
+                    Positioned(
+                      top: -70 + (t * 18),
+                      right: -50 + (t * 12),
+                      child: Container(
+                        width: 380,
+                        height: 380,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              const Color(0xFF0A84FF).withValues(alpha: 0.30),
+                              const Color(0xFF1D4ED8).withValues(alpha: 0.11),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.52, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 230 - (t * 14),
+                      left: -80,
+                      child: Container(
+                        width: 340,
+                        height: 340,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              const Color(0xFF5E5CE6).withValues(alpha: 0.25),
+                              const Color(0xFF3730A3).withValues(alpha: 0.09),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.55, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: -60 + (t * 12),
+                      right: -20,
+                      left: -20,
+                      child: Center(
+                        child: Container(
+                          width: 380,
+                          height: 260,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              colors: [
+                                const Color(0xFF7C3AED).withValues(alpha: 0.22),
+                                const Color(0xFF0E7490).withValues(alpha: 0.10),
+                                Colors.transparent,
+                              ],
+                              stops: const [0.0, 0.52, 1.0],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
               } else {
                 // Light Mode: Soft Studio Glow Orbs (Native GPU Radial Gradient Glow)
                 return Stack(

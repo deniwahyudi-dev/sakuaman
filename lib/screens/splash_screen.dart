@@ -16,7 +16,7 @@ class SplashScreen extends StatefulWidget {
 
   const SplashScreen({
     super.key,
-    this.isDark = true,
+    this.isDark = false,
     this.hasSeenOnboarding = false,
     this.isLoggedIn = false,
   });

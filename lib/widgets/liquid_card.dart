@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../services/promotion_manager.dart';
+import '../services/balance_visibility.dart';
+import '../services/preferences_service.dart';
 import 'saku_logo.dart';
 
 class LiquidBalanceCard extends StatefulWidget {
@@ -41,6 +43,10 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
   void initState() {
     super.initState();
 
+    // Sync dengan status visibilitas global saat card pertama dirender
+    _isBalanceVisible = BalanceVisibility.isVisible;
+    BalanceVisibility.notifier.addListener(_onGlobalVisibilityChanged);
+
     _springController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 380),
@@ -64,8 +70,15 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
   @override
   void dispose() {
     _holdTimer?.cancel();
+    BalanceVisibility.notifier.removeListener(_onGlobalVisibilityChanged);
     _springController.dispose();
     super.dispose();
+  }
+
+  void _onGlobalVisibilityChanged() {
+    if (mounted && _isBalanceVisible != BalanceVisibility.isVisible) {
+      setState(() => _isBalanceVisible = BalanceVisibility.isVisible);
+    }
   }
 
   void _onPointerDown(PointerDownEvent event) {
@@ -134,12 +147,12 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
 
   @override
   Widget build(BuildContext context) {
-    // ── APPLE WALLET / VISIONOS TITANIUM OBSIDIAN PALETTE ──
+    // ── APPLE MIDNIGHT SAPPHIRE (DARK) & TITANIUM OBSIDIAN (LIGHT) PALETTE ──
     final List<Color> bgGradientColors = widget.isDark
         ? const [
-            Color(0xFF1C1C1E), // Apple System Gray 6
-            Color(0xFF141416), // Dark Titanium
-            Color(0xFF0A0A0C), // Pure Obsidian
+            Color(0xFF0A66FF), // Vibrant Electric Sapphire Top-Left
+            Color(0xFF003B9E), // Rich Deep Cobalt Core
+            Color(0xFF111640), // Midnight Indigo Depth
           ]
         : const [
             Color(0xFF1C1C1E), // Space Black
@@ -148,7 +161,7 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
           ];
 
     final Color radialSpecularColor = widget.isDark
-        ? Colors.white.withValues(alpha: 0.08) // Apple Card brushed titanium sheen
+        ? const Color(0xFF5AC8FA).withValues(alpha: 0.16) // Cool cyan-sapphire sheen
         : Colors.white.withValues(alpha: 0.12);
 
     // Dynamic subtle elastic deformation (melar & mantul tipis, volume conserved)
@@ -172,17 +185,25 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
           ..setEntry(0, 0, scaleX)
           ..setEntry(1, 1, scaleY),
         child: Container(
-          height: 232,
+          height: 196,
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(26),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: widget.isDark ? 0.60 : 0.22),
+                color: widget.isDark
+                    ? const Color(0xFF0055FF).withValues(alpha: 0.28)
+                    : Colors.black.withValues(alpha: 0.22),
                 blurRadius: 28,
                 offset: const Offset(0, 10),
               ),
-              if (!widget.isDark)
+              if (widget.isDark)
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.50),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                )
+              else
                 BoxShadow(
                   color: const Color(0xFF0F172A).withValues(alpha: 0.08),
                   blurRadius: 12,
@@ -231,8 +252,8 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                         begin: const Alignment(-1.0, -1.0),
                         end: const Alignment(0.8, 0.8),
                         colors: [
-                          Colors.white.withValues(alpha: widget.isDark ? 0.08 : 0.12),
-                          Colors.white.withValues(alpha: 0.02),
+                          Colors.white.withValues(alpha: widget.isDark ? 0.045 : 0.12),
+                          Colors.white.withValues(alpha: 0.015),
                           Colors.transparent,
                         ],
                         stops: const [0.0, 0.35, 0.75],
@@ -244,17 +265,17 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                 // 4. VisionOS Top Edge Specular Glare Arc
                 Positioned(
                   top: 0,
-                  left: 24,
-                  right: 24,
-                  height: 1.2,
+                  left: 28,
+                  right: 28,
+                  height: 1.0,
                   child: Container(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: [
                           Colors.transparent,
-                          Colors.white.withValues(alpha: 0.50),
-                          Colors.white.withValues(alpha: 0.85),
-                          Colors.white.withValues(alpha: 0.50),
+                          Colors.white.withValues(alpha: widget.isDark ? 0.18 : 0.50),
+                          Colors.white.withValues(alpha: widget.isDark ? 0.36 : 0.85),
+                          Colors.white.withValues(alpha: widget.isDark ? 0.18 : 0.50),
                           Colors.transparent,
                         ],
                         stops: const [0.0, 0.25, 0.5, 0.75, 1.0],
@@ -270,12 +291,12 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                       borderRadius: BorderRadius.circular(26),
                       border: Border.all(
                         color: widget.isDark
-                            ? Colors.white.withValues(alpha: 0.18)
+                            ? Colors.white.withValues(alpha: 0.20)
                             : Colors.white.withValues(alpha: 0.28),
-                        width: 1.2,
+                        width: widget.isDark ? 0.95 : 1.2,
                       ),
                     ),
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -283,13 +304,13 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            // Left Brand: SakuLogo + SakuAman + Contactless
-                            Row(
+                            // Left Brand: SakuLogo + SakuAman
+                            const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const SakuLogo(size: 26, isDark: true),
-                                const SizedBox(width: 9),
-                                const Text(
+                                SakuLogo(size: 26, isDark: true),
+                                SizedBox(width: 9),
+                                Text(
                                   "SakuAman",
                                   style: TextStyle(
                                     color: Colors.white,
@@ -297,12 +318,6 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: -0.3,
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Icon(
-                                  CupertinoIcons.radiowaves_right,
-                                  color: Colors.white.withValues(alpha: 0.45),
-                                  size: 14,
                                 ),
                               ],
                             ),
@@ -313,18 +328,24 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                               behavior: HitTestBehavior.opaque,
                               onTap: () {
                                 HapticFeedback.selectionClick();
-                                setState(() {
-                                  _isBalanceVisible = !_isBalanceVisible;
-                                });
+                                final newVisible = !_isBalanceVisible;
+                                setState(() => _isBalanceVisible = newVisible);
+                                // Sinkronisasi ke notifier global & simpan ke prefs
+                                BalanceVisibility.setVisible(newVisible);
+                                PreferencesService.setBalanceHidden(!newVisible);
                               },
                               child: Container(
                                 width: 32,
                                 height: 32,
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.09),
+                                  color: Colors.white.withValues(
+                                    alpha: widget.isDark ? 0.14 : 0.07,
+                                  ),
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.18),
+                                    color: Colors.white.withValues(
+                                      alpha: widget.isDark ? 0.22 : 0.10,
+                                    ),
                                     width: 0.8,
                                   ),
                                   boxShadow: [
@@ -349,7 +370,7 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                           ],
                         ),
 
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 12),
 
                         // ── Nominal Saldo (Tabular Figures & Razor-Sharp Clarity) ──
                         FittedBox(
@@ -371,39 +392,6 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                           ),
                         ),
 
-                        const SizedBox(height: 5),
-
-                        // Subtitle Status / Security Chip (Apple Green dot)
-                        Row(
-                          children: [
-                            Container(
-                              width: 6.5,
-                              height: 6.5,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF34C759),
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: const Color(0xFF34C759).withValues(alpha: 0.5),
-                                    blurRadius: 6,
-                                    spreadRadius: 0.5,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Text(
-                              "Kas Utama • On-Device Encrypted",
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.60),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: -0.1,
-                              ),
-                            ),
-                          ],
-                        ),
-
                         const Spacer(),
 
                         // ── Bar Pemasukan & Pengeluaran (Capsule Glass) ──
@@ -413,11 +401,15 @@ class _LiquidBalanceCardState extends State<LiquidBalanceCard>
                             vertical: 9,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.08),
+                            color: widget.isDark
+                                ? Colors.black.withValues(alpha: 0.24)
+                                : Colors.white.withValues(alpha: 0.055),
                             borderRadius: BorderRadius.circular(18),
                             border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.14),
-                              width: 0.8,
+                              color: Colors.white.withValues(
+                                alpha: widget.isDark ? 0.14 : 0.08,
+                              ),
+                              width: 0.75,
                             ),
                           ),
                           child: Row(

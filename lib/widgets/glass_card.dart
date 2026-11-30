@@ -34,16 +34,16 @@ class GlassCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectivePadding = padding ?? const EdgeInsets.all(16);
 
-    // Dark Mode: Apple System Gray 6 / Smoked Charcoal Glass (Level 1 Elevation)
+    // Dark Mode: Smoked Midnight Slate Glass (membiaskan cahaya nebula background)
     // Light Mode: Crystal Ice Glass with Prismatic Clarity
     final defaultBgColor = isDark
-        ? const Color(0xFF1C1C1E).withValues(alpha: 0.85)
+        ? const Color(0xFF141722).withValues(alpha: 0.72)
         : Colors.white.withValues(alpha: 0.84);
 
     final effectiveColor = color ?? defaultBgColor;
 
     final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.12)
+        ? Colors.white.withValues(alpha: 0.10)
         : const Color(0xFFFFFFFF).withValues(alpha: 0.85);
 
     final shadowColor = isDark
@@ -79,15 +79,15 @@ class GlassCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(borderRadius),
               border: Border.all(
                 color: borderColor,
-                width: isDark ? 0.9 : 1.1,
+                width: isDark ? 0.75 : 1.1,
               ),
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: isDark
                     ? [
-                        Colors.white.withValues(alpha: 0.08),
-                        Colors.white.withValues(alpha: 0.02),
+                        Colors.white.withValues(alpha: 0.035),
+                        Colors.transparent,
                       ]
                     : [
                         Colors.white.withValues(alpha: 0.90),

@@ -3,27 +3,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Service Cache & Preferensi Lokal Saku
 /// Menyimpan status tema (Dark / Light) dan riwayat onboarding tanpa overengineering.
 class PreferencesService {
-  static const String _keyIsDark = 'saku_is_dark_theme';
   static const String _keyHasSeenOnboarding = 'saku_has_seen_onboarding';
   static const String _keyIsMigrated = 'saku_is_migrated_to_sql';
+  static const String _keyBiometricEnabled = 'saku_biometric_enabled';
+  static const String _keyHideBalance = 'saku_hide_balance';
 
-  /// Ambil status Tema (Default: True = Dark Mode)
-  static Future<bool> isDarkMode() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool(_keyIsDark) ?? true;
-    } catch (_) {
-      return true;
-    }
-  }
+  /// Ambil status Tema (Light Mode Only)
+  static Future<bool> isDarkMode() async => false;
 
-  /// Simpan status Tema
-  static Future<void> setDarkMode(bool isDark) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_keyIsDark, isDark);
-    } catch (_) {}
-  }
+  /// Simpan status Tema (Light Mode Only)
+  static Future<void> setDarkMode(bool isDark) async {}
 
   /// Cek apakah data sudah dimigrasi ke SQLite
   static Future<bool> isMigrated() async {
@@ -58,6 +47,42 @@ class PreferencesService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_keyHasSeenOnboarding, seen);
+    } catch (_) {}
+  }
+
+  // ── BIOMETRIK ──
+
+  static Future<bool> isBiometricEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_keyBiometricEnabled) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setBiometricEnabled(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyBiometricEnabled, enabled);
+    } catch (_) {}
+  }
+
+  // ── SAMARKAN SALDO ──
+
+  static Future<bool> isBalanceHidden() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_keyHideBalance) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setBalanceHidden(bool hidden) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyHideBalance, hidden);
     } catch (_) {}
   }
 }
