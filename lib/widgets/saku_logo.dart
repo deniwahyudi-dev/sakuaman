@@ -1,8 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-/// Komponen Logo SakuAman (Bentuk Saku / Wallet ala iOS)
-/// Pengembang nantinya bisa mengganti child widget ini dengan SVG / Asset gambar kustom sendiri.
+/// Komponen Logo resmi SakuAman (Sapphire Liquid Glass Pocket "S")
 class SakuLogo extends StatelessWidget {
   final double size;
   final bool isDark;
@@ -15,32 +14,48 @@ class SakuLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(size * 0.28);
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.3),
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFF007AFF),
-            Color(0xFF00C6FF),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        borderRadius: radius,
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF007AFF).withValues(alpha: 0.35),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: const Color(0xFF007AFF).withValues(alpha: 0.34),
+            blurRadius: size * 0.28,
+            offset: Offset(0, size * 0.1),
           ),
         ],
       ),
-      child: Center(
-        child: Icon(
-          CupertinoIcons.creditcard_fill, // Saku / Wallet style icon
-          color: Colors.white,
-          size: size * 0.52,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(
+          'assets/images/saku_logo.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.high,
+          errorBuilder: (_, _, _) => Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Color(0xFF007AFF),
+                  Color(0xFF00C6FF),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Center(
+              child: Icon(
+                CupertinoIcons.creditcard_fill,
+                color: Colors.white,
+                size: size * 0.52,
+              ),
+            ),
+          ),
         ),
       ),
     );
