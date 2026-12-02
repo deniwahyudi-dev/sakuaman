@@ -3,18 +3,76 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import '../models/transaction.dart';
 import '../services/ai_advisor.dart';
 import '../theme/saku_theme.dart';
 
-/// Screen Analisa AI Minimalist & Luxe
-/// Desain Apple Intelligence (iOS 18 / VisionOS):
-/// - Apple Large Title murni tanpa floating pill redundan.
-/// - Apple Intelligence Fluid Hero Pod dengan iridescent chromatic glow.
-/// - Tombol pemicu magnetik kenyal (fluid tactile recoil) saat ditekan.
-/// - Alokasi 50/30/20 minimalis dalam wadah kaca terpadu.
-/// - Siri Suggestion Tiles: rekomendasi terstruktur, bukan wall-of-text kaku.
+class _MonthlyCashflowMetrics {
+  final double income;
+  final double expense;
+  final double needsAmount;
+  final double wantsAmount;
+  final double savedAmount;
+  final double netCashflow;
+
+  const _MonthlyCashflowMetrics({
+    required this.income,
+    required this.expense,
+    required this.needsAmount,
+    required this.wantsAmount,
+    required this.savedAmount,
+    required this.netCashflow,
+  });
+
+  factory _MonthlyCashflowMetrics.fromTransactions(
+    List<TransactionModel> transactions,
+  ) {
+    final now = DateTime.now();
+    double income = 0;
+    double expense = 0;
+    double needs = 0;
+    double wants = 0;
+    double investment = 0;
+
+    for (final tx in transactions) {
+      if (tx.date.year != now.year || tx.date.month != now.month) continue;
+      if (tx.type == TransactionType.income) {
+        income += tx.amount;
+      } else {
+        expense += tx.amount;
+        switch (tx.category.toLowerCase()) {
+          case 'makanan':
+          case 'makanan & minuman':
+          case 'transportasi':
+          case 'tagihan':
+          case 'kesehatan':
+            needs += tx.amount;
+            break;
+          case 'investasi':
+            investment += tx.amount;
+            break;
+          default:
+            wants += tx.amount;
+            break;
+        }
+      }
+    }
+
+    final double net = income - expense;
+    return _MonthlyCashflowMetrics(
+      income: income,
+      expense: expense,
+      needsAmount: needs,
+      wantsAmount: wants,
+      savedAmount: net + investment,
+      netCashflow: net,
+    );
+  }
+}
+
+/// Screen Analisa Finansial (Apple Intelligence / VisionOS Craft)
 class AIInsightsScreen extends StatefulWidget {
   final List<TransactionModel> transactions;
   final bool isDark;
@@ -37,6 +95,12 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _scanController;
   bool _isScanning = false;
+
+  static final NumberFormat _rpFormatter = NumberFormat.currency(
+    locale: 'id_ID',
+    symbol: 'Rp ',
+    decimalDigits: 0,
+  );
 
   @override
   void initState() {
@@ -76,7 +140,6 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     widget.onScanningChanged?.call(true);
     _scanController.forward(from: 0.0);
 
-    // Haptic rhythm sequence matching swim -> merge -> detach
     await Future.delayed(const Duration(milliseconds: 450));
     if (mounted && _isScanning) HapticFeedback.selectionClick();
 
@@ -86,7 +149,6 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     await Future.delayed(const Duration(milliseconds: 650));
     if (!mounted) return;
 
-    // Final lock-in haptic
     HapticFeedback.heavyImpact();
     Future.delayed(const Duration(milliseconds: 90), () {
       if (mounted) HapticFeedback.lightImpact();
@@ -95,34 +157,58 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     widget.onScanningChanged?.call(false);
   }
 
+  String _formatCompactRp(double value) {
+    final abs = value.abs();
+    final prefix = value < 0 ? '-' : '';
+    if (abs >= 1000000000) {
+      return '${prefix}Rp ${(abs / 1000000000).toStringAsFixed(1)} M';
+    }
+    if (abs >= 1000000) {
+      final jt = abs / 1000000;
+      final str = jt == jt.roundToDouble()
+          ? jt.toStringAsFixed(0)
+          : jt.toStringAsFixed(1).replaceAll('.', ',');
+      return '${prefix}Rp $str jt';
+    }
+    if (abs >= 10000 && abs < 1000000) {
+      final rb = (abs / 1000).round();
+      return '${prefix}Rp $rb rb';
+    }
+    return '$prefix${_rpFormatter.format(abs)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = widget.isDark;
     final health = LocalAIAdvisor.analyze(widget.transactions);
+    final metrics = _MonthlyCashflowMetrics.fromTransactions(widget.transactions);
 
     final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
-    final secondaryTextColor = isDark
-        ? const Color(0xFF8E8E93)
-        : const Color(0xFF64748B);
+    final secondaryTextColor =
+        isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
 
     final double statusBarHeight = MediaQuery.paddingOf(context).top;
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
     final double topIslandPadding = statusBarHeight > 0 ? statusBarHeight + 6 : 8.0;
 
     const primaryBlue = Color(0xFF007AFF);
-    final systemRed = isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
-    final gradeColor = !health.hasEnoughData
+    final systemRed =
+        isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+    final systemAmber =
+        isDark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
+    final Color gradeColor = !health.hasEnoughData
         ? secondaryTextColor
         : health.score >= 70
             ? primaryBlue
-            : (health.score >= 50 ? secondaryTextColor : systemRed);
+            : (health.score >= 50 ? systemAmber : systemRed);
 
-    // Filter out the redundant privacy line since the footer already displays it
     final filteredInsights = health.insights
-        .where((s) =>
-            !s.contains('100% lokal') &&
-            !s.contains('tanpa koneksi internet') &&
-            !s.contains('🔒'))
+        .where(
+          (s) =>
+              !s.contains('100% lokal') &&
+              !s.contains('tanpa koneksi internet') &&
+              !s.contains('🔒'),
+        )
         .toList();
     final visibleInsights =
         filteredInsights.isNotEmpty ? filteredInsights : health.insights;
@@ -131,18 +217,16 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          // ── KONTEN SCROLLABLE (OVERSCROLL OFF AGAR LENSA IMPELLER BEBAS FLICKER) ──
           ScrollConfiguration(
             behavior: const MaterialScrollBehavior().copyWith(overscroll: false),
             child: CustomScrollView(
               physics: const BouncingScrollPhysics(),
               slivers: [
-                // Spacer top clearance
                 SliverToBoxAdapter(
                   child: SizedBox(height: topIslandPadding + 10),
                 ),
 
-                // ── 1. APPLE LARGE TITLE HEADER ──
+                // ── 1. APPLE LARGE TITLE ──
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
@@ -150,7 +234,7 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          "Analisa Finansial",
+                          'Analisa Finansial',
                           style: TextStyle(
                             color: textColor,
                             fontSize: 34,
@@ -160,7 +244,7 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                         ),
                         const SizedBox(height: 5),
                         Text(
-                          "Bulan Ini • Arus Kas & Alokasi",
+                          'Bulan Ini • Arus Kas & Alokasi',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -177,140 +261,130 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
 
                 const SliverToBoxAdapter(child: SizedBox(height: 6)),
 
-                // ── 2. HERO LIQUID GLASS BLENDER (WATER-DROP MERGING CLUSTER) ──
+                // ── 2. HERO LIQUID GLASS BLENDER (SKOR & ARUS KAS BERSIH) ──
                 SliverToBoxAdapter(
                   child: _buildLiquidBlenderHeroCard(
                     health: health,
+                    metrics: metrics,
                     gradeColor: gradeColor,
                     accentBlue: primaryBlue,
                     systemRed: systemRed,
                     textColor: textColor,
                     secondaryTextColor: secondaryTextColor,
+                    isDark: isDark,
                   ),
                 ),
 
-              // ── 3. SECTION: ALOKASI KAS (ATURAN 50 / 30 / 20) ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 7),
-                  child: Text(
-                    "ALOKASI KAS (ATURAN 50 / 30 / 20)",
-                    style: TextStyle(
-                      color: secondaryTextColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ),
-              ),
-
-              SliverToBoxAdapter(
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: _buildAllocationCardBody(
-                        health: health,
-                        isDark: isDark,
-                        textColor: textColor,
-                        secondaryTextColor: secondaryTextColor,
+                // ── 3. SECTION: ALOKASI KAS (ATURAN 50 / 30 / 20) ──
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 7),
+                    child: Text(
+                      'ALOKASI KAS (ATURAN 50 / 30 / 20)',
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.5,
                       ),
                     ),
                   ),
                 ),
-              ),
 
-              // ── 4. SECTION: WAWASAN FINANSIAL ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 7),
-                  child: Text(
-                    "WAWASAN FINANSIAL",
-                    style: TextStyle(
-                      color: secondaryTextColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(22),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: _buildAllocationCardBody(
+                          health: health,
+                          metrics: metrics,
+                          isDark: isDark,
+                          textColor: textColor,
+                          secondaryTextColor: secondaryTextColor,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
 
-              SliverToBoxAdapter(
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: Column(
-                      children: [
-                        for (int i = 0; i < visibleInsights.length; i++) ...[
-                          _buildInsightTile(
-                            rawInsight: visibleInsights[i],
-                            textColor: textColor,
-                            secondaryTextColor: secondaryTextColor,
-                            isDark: isDark,
-                          ),
-                          if (i < visibleInsights.length - 1)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 69, right: 16),
-                              child: Divider(
-                                height: 1,
-                                thickness: 0.5,
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.06)
-                                    : const Color(0xFF3C3C43).withValues(alpha: 0.12),
+                // ── 4. SECTION: WAWASAN FINANSIAL ──
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 7),
+                    child: Text(
+                      'WAWASAN FINANSIAL',
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                ),
+
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(22),
+                      child: Column(
+                        children: [
+                          for (int i = 0; i < visibleInsights.length; i++) ...[
+                            _buildInsightTile(
+                              rawInsight: visibleInsights[i],
+                              textColor: textColor,
+                              secondaryTextColor: secondaryTextColor,
+                              isDark: isDark,
+                            ),
+                            if (i < visibleInsights.length - 1)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(left: 68, right: 16),
+                                child: Divider(
+                                  height: 1,
+                                  thickness: 0.5,
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.06)
+                                      : const Color(0xFF3C3C43)
+                                          .withValues(alpha: 0.12),
+                                ),
                               ),
-                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
 
-              // ── FOOTER PRIVASI MUTLAK ON-DEVICE ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-                  child: Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          CupertinoIcons.checkmark_shield_fill,
-                          color: Color(0xFF007AFF),
-                          size: 13,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            "Kalkulasi lokal di prosesor HP • Privasi mutlak tanpa cloud",
-                            style: TextStyle(
-                              color: secondaryTextColor.withValues(alpha: 0.78),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ],
+                // Grouped Footer ala iOS Settings (tenang, bebas icon brag)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Text(
+                      'Analisa dihitung 100% lokal di perangkat dari mutasi bulan berjalan.',
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        height: 1.38,
+                      ),
                     ),
                   ),
                 ),
-              ),
 
-              // Bottom Clearance Spacer (Adaptif terhadap Navigation/Gesture Bar)
-              SliverToBoxAdapter(child: SizedBox(height: 112 + bottomInset)),
-            ],
-          ),
+                SliverToBoxAdapter(child: SizedBox(height: 108 + bottomInset)),
+              ],
+            ),
           ),
 
-          // ── STATUS BAR FEATHERED BLUR (HANYA AREA STATUS BAR) ──
+          // ── STATUS BAR FEATHERED BLUR ──
           Positioned(
             top: 0,
             left: 0,
@@ -334,16 +408,18 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     );
   }
 
-  /// Hero Liquid Glass Water-Drop Cluster: terpisah bersih saat diam, berenang menyatu saat diperbarui
+  /// Hero Liquid Glass Water-Drop Cluster: Skor Arus Kas + Ringkasan Surplus Bulan Ini
   Widget _buildLiquidBlenderHeroCard({
     required FinancialHealthScore health,
+    required _MonthlyCashflowMetrics metrics,
     required Color gradeColor,
     required Color accentBlue,
     required Color systemRed,
     required Color textColor,
     required Color secondaryTextColor,
+    required bool isDark,
   }) {
-    const double cardHeight = 282;
+    const double cardHeight = 258;
 
     return AnimatedBuilder(
       animation: _scanController,
@@ -376,7 +452,29 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                 : 0.0);
 
         final String displayGrade =
-            _isScanning ? "MENGKALKULASI..." : health.grade.toUpperCase();
+            _isScanning ? 'MENGKALKULASI...' : health.grade.toUpperCase();
+
+        final bool hasAnyTx = metrics.income > 0 || metrics.expense > 0;
+        final bool isDeficit = metrics.netCashflow < 0;
+        final Color cashflowTint = !hasAnyTx
+            ? secondaryTextColor
+            : (isDeficit ? systemRed : accentBlue);
+
+        final String cashflowTitle;
+        final String cashflowSubtitle;
+        if (!hasAnyTx) {
+          cashflowTitle = 'Belum Ada Mutasi';
+          cashflowSubtitle = 'Catat pemasukan & pengeluaran bulan ini';
+        } else if (metrics.income <= 0) {
+          cashflowTitle = 'Keluar ${_formatCompactRp(metrics.expense)}';
+          cashflowSubtitle = 'Tambahkan pemasukan untuk skor arus kas';
+        } else {
+          final prefix = metrics.netCashflow >= 0 ? 'Surplus +' : 'Defisit ';
+          cashflowTitle =
+              '$prefix${_rpFormatter.format(metrics.netCashflow.abs())}';
+          cashflowSubtitle =
+              'Masuk ${_formatCompactRp(metrics.income)} • Keluar ${_formatCompactRp(metrics.expense)}';
+        }
 
         return Container(
           height: cardHeight,
@@ -385,12 +483,14 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
             borderRadius: BorderRadius.circular(28),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF007AFF).withValues(alpha: 0.12 + bounce * 0.12),
-                blurRadius: 24 + bounce * 10,
-                offset: const Offset(0, 10),
+                color: gradeColor.withValues(
+                  alpha: (isDark ? 0.16 : 0.11) + bounce * 0.10,
+                ),
+                blurRadius: 22 + bounce * 10,
+                offset: const Offset(0, 8),
               ),
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
+                color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.045),
                 blurRadius: 10,
                 offset: const Offset(0, 2),
               ),
@@ -402,41 +502,43 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
               builder: (context, constraints) {
                 final double w = constraints.maxWidth;
                 final double pillWidth = w - 28;
-                final Color savingPillTint =
-                    health.savingsRate < 0 ? systemRed : accentBlue;
 
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    // Layer 1: Kanvas Aurora Kromatik Kontras
                     CustomPaint(
                       painter: _HeroAuroraBackdropPainter(
                         scanPhase: _isScanning ? t : 0.0,
                         isScanning: _isScanning,
+                        isDark: isDark,
+                        accentColor: gradeColor,
                       ),
                     ),
 
-                    // Layer 2: LiquidGlassBlender (smoothness 44 -> diam terpisah, scan berenang & menyatu)
                     LiquidGlassBlender(
                       smoothness: 44,
                       style: LiquidGlassStyle(
-                        color: Colors.white.withValues(alpha: 0.56),
+                        color: isDark
+                            ? const Color(0xFF182034).withValues(alpha: 0.68)
+                            : Colors.white.withValues(alpha: 0.62),
                         blur: 5.5,
-                        saturation: 1.80,
-                        refractionIndex: 1.24,
-                        refractionWidth: 18.0,
-                        magnification: 1.05,
-                        dispersion: 0.45,
-                        specular: const LiquidGlassLight.specular(
-                          thickness: 3.2,
-                          sharpness: 0.66,
-                          intensity: 1.30,
-                          color: Color(0xCCFFFFFF),
+                        saturation: 1.65,
+                        refractionIndex: 1.22,
+                        refractionWidth: 16.0,
+                        magnification: 1.04,
+                        dispersion: 0.35,
+                        specular: LiquidGlassLight.specular(
+                          thickness: 2.8,
+                          sharpness: 0.64,
+                          intensity: isDark ? 0.75 : 1.25,
+                          color: isDark
+                              ? const Color(0x36FFFFFF)
+                              : const Color(0xCCFFFFFF),
                         ),
-                        glow: const LiquidGlassLight.glow(
-                          thickness: 7.0,
-                          intensity: 0.45,
-                          color: Color(0x45FFFFFF),
+                        glow: LiquidGlassLight.glow(
+                          thickness: 6.0,
+                          intensity: isDark ? 0.20 : 0.40,
+                          color: const Color(0x40FFFFFF),
                         ),
                       ),
                       child: SizedBox(
@@ -444,16 +546,17 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                         height: cardHeight,
                         child: Stack(
                           children: [
-                            // Tetesan 1: Pod Utama Skor & Ring Kesehatan
+                            // Tetesan 1: Pod Utama Skor & Ring Gauge
                             Positioned(
                               left: 14,
                               top: 14,
                               width: w - 28,
-                              height: 168,
+                              height: 158,
                               child: LiquidGlassLens(
                                 style: const LiquidGlassStyle(
-                                  shape: LiquidGlassShape.continuousRoundedRectangle(
-                                    cornerRadius: 30,
+                                  shape: LiquidGlassShape
+                                      .continuousRoundedRectangle(
+                                    cornerRadius: 26,
                                     clipQuality: LiquidGlassClipQuality.exact,
                                   ),
                                 ),
@@ -466,9 +569,15 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                                   ),
                                 ),
                                 child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(18, 13, 18, 13),
+                                  padding: const EdgeInsets.fromLTRB(
+                                    18,
+                                    14,
+                                    18,
+                                    14,
+                                  ),
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Row(
                                         mainAxisAlignment:
@@ -478,25 +587,24 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                                             child: Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                const Icon(
+                                                Icon(
                                                   CupertinoIcons
                                                       .chart_bar_alt_fill,
-                                                  color: Color(0xFF007AFF),
+                                                  color: accentBlue,
                                                   size: 13.5,
                                                 ),
                                                 const SizedBox(width: 6),
                                                 Flexible(
                                                   child: Text(
-                                                    "SKOR ARUS KAS",
+                                                    'SKOR ARUS KAS',
                                                     maxLines: 1,
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                     style: TextStyle(
-                                                      color: textColor.withValues(
-                                                          alpha: 0.65),
+                                                      color: textColor
+                                                          .withValues(alpha: 0.65),
                                                       fontSize: 10.5,
-                                                      fontWeight:
-                                                          FontWeight.w700,
+                                                      fontWeight: FontWeight.w700,
                                                       letterSpacing: 0.7,
                                                     ),
                                                   ),
@@ -514,12 +622,14 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                                               ),
                                               decoration: BoxDecoration(
                                                 color: gradeColor.withValues(
-                                                    alpha: 0.14),
+                                                  alpha: isDark ? 0.18 : 0.13,
+                                                ),
                                                 borderRadius:
                                                     BorderRadius.circular(10),
                                                 border: Border.all(
                                                   color: gradeColor.withValues(
-                                                      alpha: 0.25),
+                                                    alpha: 0.25,
+                                                  ),
                                                   width: 0.8,
                                                 ),
                                               ),
@@ -538,95 +648,112 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                                           ),
                                         ],
                                       ),
-                                      const Spacer(),
-                                      Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
-                                        children: [
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Row(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.baseline,
-                                                  textBaseline:
-                                                      TextBaseline.alphabetic,
-                                                  children: [
-                                                    Text(
-                                                      health.hasEnoughData ||
-                                                              _isScanning
-                                                          ? "$displayScore"
-                                                          : "--",
-                                                      style: TextStyle(
-                                                        color: textColor,
-                                                        fontSize: 42,
-                                                        fontWeight: FontWeight.w800,
-                                                        height: 1.0,
-                                                        letterSpacing: -1.8,
-                                                        fontFeatures: const [
-                                                          FontFeature.tabularFigures(),
-                                                        ],
+                                      const SizedBox(height: 10),
+                                      Expanded(
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .baseline,
+                                                    textBaseline:
+                                                        TextBaseline.alphabetic,
+                                                    children: [
+                                                      Text(
+                                                        health.hasEnoughData ||
+                                                                _isScanning
+                                                            ? '$displayScore'
+                                                            : '--',
+                                                        style: TextStyle(
+                                                          color: textColor,
+                                                          fontSize: 40,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          height: 1.0,
+                                                          letterSpacing: -1.8,
+                                                          fontFeatures: const [
+                                                            FontFeature
+                                                                .tabularFigures(),
+                                                          ],
+                                                        ),
                                                       ),
-                                                    ),
-                                                    const SizedBox(width: 6),
-                                                    Text(
-                                                      health.hasEnoughData ||
-                                                              _isScanning
-                                                          ? "/ 100"
-                                                          : "Kosong",
-                                                      style: TextStyle(
-                                                        color: secondaryTextColor,
-                                                        fontSize: 13,
-                                                        fontWeight: FontWeight.w600,
+                                                      const SizedBox(width: 6),
+                                                      Text(
+                                                        health.hasEnoughData ||
+                                                                _isScanning
+                                                            ? '/ 100'
+                                                            : 'Kosong',
+                                                        style: TextStyle(
+                                                          color:
+                                                              secondaryTextColor,
+                                                          fontSize: 13,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
                                                       ),
-                                                    ),
-                                                  ],
-                                                ),
-                                                const SizedBox(height: 5),
-                                                Text(
-                                                  health.summary,
-                                                  style: TextStyle(
-                                                    color: textColor.withValues(
-                                                      alpha: 0.72,
-                                                    ),
-                                                    fontSize: 11.5,
-                                                    height: 1.32,
-                                                    fontWeight: FontWeight.w500,
+                                                    ],
                                                   ),
-                                                  maxLines: 3,
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          SizedBox(
-                                            width: 72,
-                                            height: 72,
-                                            child: CustomPaint(
-                                              painter: _HealthRingPainter(
-                                                progress: ringProgress,
-                                                color: gradeColor,
-                                                trackColor: const Color(0xFF0F172A)
-                                                    .withValues(alpha: 0.10),
-                                                isScanning: _isScanning,
-                                                scanPhase: t,
+                                                  const SizedBox(height: 6),
+                                                  Text(
+                                                    health.summary,
+                                                    style: TextStyle(
+                                                      color:
+                                                          textColor.withValues(
+                                                        alpha: 0.72,
+                                                      ),
+                                                      fontSize: 11.5,
+                                                      height: 1.32,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                    maxLines: 3,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ],
                                               ),
-                                              child: Center(
-                                                child: Icon(
-                                                  health.hasEnoughData
-                                                      ? CupertinoIcons
-                                                          .waveform_path_ecg
-                                                      : CupertinoIcons.tray,
+                                            ),
+                                            const SizedBox(width: 12),
+                                            SizedBox(
+                                              width: 68,
+                                              height: 68,
+                                              child: CustomPaint(
+                                                painter: _HealthRingPainter(
+                                                  progress: ringProgress,
                                                   color: gradeColor,
-                                                  size: 22,
+                                                  trackColor: (isDark
+                                                          ? Colors.white
+                                                          : const Color(
+                                                              0xFF0F172A))
+                                                      .withValues(
+                                                    alpha: isDark ? 0.12 : 0.08,
+                                                  ),
+                                                  isScanning: _isScanning,
+                                                  scanPhase: t,
+                                                ),
+                                                child: Center(
+                                                  child: Icon(
+                                                    health.hasEnoughData
+                                                        ? CupertinoIcons
+                                                            .waveform_path_ecg
+                                                        : CupertinoIcons.tray,
+                                                    color: gradeColor,
+                                                    size: 20,
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -634,16 +761,17 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                               ),
                             ),
 
-                            // Tetesan 2: Pill Saving (diam terpisah di bawah, berenang naik menyatu saat scan)
+                            // Tetesan 2: Pill Surplus / Arus Bersih Bulan Ini (non-duplikatif dengan Alokasi Kas)
                             Positioned(
                               left: 14,
                               bottom: 14 + (bounce * 18),
                               width: pillWidth,
-                              height: 56,
+                              height: 54,
                               child: LiquidGlassLens(
                                 style: const LiquidGlassStyle(
-                                  shape: LiquidGlassShape.continuousRoundedRectangle(
-                                    cornerRadius: 28,
+                                  shape: LiquidGlassShape
+                                      .continuousRoundedRectangle(
+                                    cornerRadius: 27,
                                     clipQuality: LiquidGlassClipQuality.exact,
                                   ),
                                 ),
@@ -656,25 +784,33 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                                   ),
                                 ),
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
                                   child: Row(
                                     children: [
                                       Container(
                                         width: 28,
                                         height: 28,
                                         decoration: BoxDecoration(
-                                          color: savingPillTint.withValues(alpha: 0.14),
+                                          color: cashflowTint.withValues(
+                                            alpha: isDark ? 0.20 : 0.13,
+                                          ),
                                           shape: BoxShape.circle,
                                         ),
                                         child: Icon(
-                                          health.savingsRate < 0
-                                              ? CupertinoIcons.arrow_down_right
-                                              : CupertinoIcons.arrow_up_right,
-                                          color: savingPillTint,
+                                          !hasAnyTx
+                                              ? CupertinoIcons.minus
+                                              : (isDeficit
+                                                  ? CupertinoIcons
+                                                      .arrow_down_right
+                                                  : CupertinoIcons
+                                                      .arrow_up_right),
+                                          color: cashflowTint,
                                           size: 14,
                                         ),
                                       ),
-                                      const SizedBox(width: 9),
+                                      const SizedBox(width: 10),
                                       Expanded(
                                         child: Column(
                                           mainAxisAlignment:
@@ -683,28 +819,32 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                                               CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              health.hasEnoughData
-                                                  ? "Saving ${health.savingsRate.toStringAsFixed(0)}%"
-                                                  : "Belum Ada Mutasi",
+                                              cashflowTitle,
                                               style: TextStyle(
-                                                color: textColor,
-                                                fontSize: 12.5,
+                                                color: isDeficit
+                                                    ? systemRed
+                                                    : textColor,
+                                                fontSize: 13,
                                                 fontWeight: FontWeight.w700,
                                                 letterSpacing: -0.2,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
                                               ),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                             Text(
-                                              health.hasEnoughData
-                                                  ? "Kebutuhan ${health.needsPercentage.toStringAsFixed(0)}% • Keinginan ${health.wantsPercentage.toStringAsFixed(0)}%"
-                                                  : "Catat transaksi untuk analisa",
+                                              cashflowSubtitle,
                                               style: TextStyle(
                                                 color: textColor.withValues(
                                                   alpha: 0.62,
                                                 ),
-                                                fontSize: 10,
+                                                fontSize: 11,
                                                 fontWeight: FontWeight.w500,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
                                               ),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
@@ -731,9 +871,10 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     );
   }
 
-  /// Apple Storage Style Bar + 3 Symmetrical Legend Pods (Zero Clipping)
+  /// Apple Storage Style Bar + 3 Symmetrical Legend Pods dengan Nominal Rupiah & Target
   Widget _buildAllocationCardBody({
     required FinancialHealthScore health,
+    required _MonthlyCashflowMetrics metrics,
     required bool isDark,
     required Color textColor,
     required Color secondaryTextColor,
@@ -741,9 +882,10 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     const needsColor = Color(0xFF007AFF);
     final wantsColor =
         isDark ? const Color(0xFF8E8E93) : const Color(0xFF94A3B8);
-    final systemRed = isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+    final systemRed =
+        isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
     final savingColor =
-        health.savingsRate < 0 ? systemRed : const Color(0xFF5AC8FA);
+        health.savingsRate < 0 ? systemRed : const Color(0xFF34C759);
 
     final segments = <(double pct, Color color)>[
       if (health.needsPercentage > 0.5) (health.needsPercentage, needsColor),
@@ -754,11 +896,10 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Sleek Apple iPhone Storage Segmented Capsule Bar (10px height)
         ClipRRect(
           borderRadius: BorderRadius.circular(5),
           child: Container(
-            height: 10,
+            height: 9,
             width: double.infinity,
             color: isDark
                 ? Colors.white.withValues(alpha: 0.08)
@@ -769,12 +910,12 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                     children: [
                       for (int i = 0; i < segments.length; i++) ...[
                         Expanded(
-                          flex: segments[i].$1.round().clamp(2, 100),
+                          flex: segments[i].$1.round().clamp(3, 100),
                           child: Container(color: segments[i].$2),
                         ),
                         if (i < segments.length - 1)
                           Container(
-                            width: 2.5,
+                            width: 2,
                             color: isDark ? SakuTheme.darkCard : Colors.white,
                           ),
                       ],
@@ -785,33 +926,41 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
 
         const SizedBox(height: 15),
 
-        // 3 Pods Legend (Left-aligned per column so text never collides with corners)
         Row(
           children: [
             _buildLegendItem(
-              label: "Kebutuhan",
-              percentage: "${health.needsPercentage.toStringAsFixed(0)}%",
-              target: "Maks 50%",
+              label: 'Kebutuhan',
+              percentage: '${health.needsPercentage.toStringAsFixed(0)}%',
+              amountLabel: metrics.needsAmount > 0
+                  ? _formatCompactRp(metrics.needsAmount)
+                  : 'Maks 50%',
+              target: metrics.needsAmount > 0 ? 'Maks 50%' : null,
               color: needsColor,
               textColor: textColor,
               secondaryTextColor: secondaryTextColor,
             ),
             const SizedBox(width: 8),
             _buildLegendItem(
-              label: "Keinginan",
-              percentage: "${health.wantsPercentage.toStringAsFixed(0)}%",
-              target: "Maks 30%",
+              label: 'Keinginan',
+              percentage: '${health.wantsPercentage.toStringAsFixed(0)}%',
+              amountLabel: metrics.wantsAmount > 0
+                  ? _formatCompactRp(metrics.wantsAmount)
+                  : 'Maks 30%',
+              target: metrics.wantsAmount > 0 ? 'Maks 30%' : null,
               color: wantsColor,
               textColor: textColor,
               secondaryTextColor: secondaryTextColor,
             ),
             const SizedBox(width: 8),
             _buildLegendItem(
-              label: "Tabungan",
+              label: 'Tabungan',
               percentage: health.savingsRate < 0
-                  ? "Defisit"
-                  : "${health.savingsRate.toStringAsFixed(0)}%",
-              target: "Min 20%",
+                  ? 'Defisit'
+                  : '${health.savingsRate.toStringAsFixed(0)}%',
+              amountLabel: metrics.savedAmount != 0
+                  ? _formatCompactRp(metrics.savedAmount)
+                  : 'Min 20%',
+              target: metrics.savedAmount != 0 ? 'Min 20%' : null,
               color: savingColor,
               textColor: health.savingsRate < 0 ? systemRed : textColor,
               secondaryTextColor: secondaryTextColor,
@@ -822,7 +971,7 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
     );
   }
 
-  /// Baris Wawasan Finansial bersih (Apple Wallet neutral frosted squircle)
+  /// Baris Wawasan Finansial bersih dengan aksen semantik halus
   Widget _buildInsightTile({
     required String rawInsight,
     required Color textColor,
@@ -831,42 +980,50 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
   }) {
     IconData icon = CupertinoIcons.info_circle_fill;
     Color iconColor = const Color(0xFF007AFF);
-    String title = "Catatan Finansial";
+    String title = 'Catatan Finansial';
     String body = rawInsight
-        .replaceAll("⚠️ ", "")
-        .replaceAll("🌟 ", "")
-        .replaceAll("💡 ", "")
-        .replaceAll("☕ ", "")
-        .replaceAll("🎯 ", "")
-        .replaceAll("🔒 ", "")
+        .replaceAll('⚠️ ', '')
+        .replaceAll('🌟 ', '')
+        .replaceAll('💡 ', '')
+        .replaceAll('☕ ', '')
+        .replaceAll('🎯 ', '')
+        .replaceAll('🔒 ', '')
+        .replaceFirst(RegExp(r'^(?:Mantap!\s*)', caseSensitive: false), '')
         .trim();
 
-    if (rawInsight.contains("Defisit") || rawInsight.contains("⚠️")) {
+    if (rawInsight.contains('Defisit') || rawInsight.contains('⚠️')) {
       icon = CupertinoIcons.exclamationmark_triangle_fill;
-      iconColor = const Color(0xFFFF3B30);
-      title = "Peringatan Arus Kas";
-    } else if (rawInsight.contains("Mantap") ||
-        rawInsight.contains("🌟") ||
-        rawInsight.contains(">25%")) {
+      iconColor = isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+      title = 'Arus Kas Defisit';
+    } else if (rawInsight.contains('Mantap') ||
+        rawInsight.contains('🌟') ||
+        rawInsight.contains('>25%')) {
       icon = CupertinoIcons.chart_bar_alt_fill;
-      title = "Rasio Tabungan Prima";
-    } else if (rawInsight.contains("Anggaran")) {
+      iconColor = isDark ? const Color(0xFF30D158) : const Color(0xFF34C759);
+      title = 'Rasio Tabungan Prima';
+    } else if (rawInsight.contains('Anggaran')) {
       icon = CupertinoIcons.slider_horizontal_3;
-      title = "Pantauan Anggaran";
-    } else if (rawInsight.contains("mendominasi") || rawInsight.contains("Kategori")) {
+      iconColor = isDark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
+      title = 'Pantauan Anggaran';
+    } else if (rawInsight.contains('mendominasi') ||
+        rawInsight.contains('Kategori')) {
       icon = CupertinoIcons.chart_pie_fill;
-      title = "Dominasi Pengeluaran";
-    } else if (rawInsight.contains("ambang 30%") || rawInsight.contains("🎯")) {
+      iconColor = isDark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
+      title = 'Dominasi Pengeluaran';
+    } else if (rawInsight.contains('ambang 30%') || rawInsight.contains('🎯')) {
       icon = CupertinoIcons.checkmark_shield_fill;
-      title = "Gaya Hidup Terkendali";
-    } else if (rawInsight.contains("Keinginan") ||
-        rawInsight.contains("Lifestyle") ||
-        rawInsight.contains("☕")) {
+      iconColor = isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
+      title = 'Gaya Hidup Terkendali';
+    } else if (rawInsight.contains('Keinginan') ||
+        rawInsight.contains('Lifestyle') ||
+        rawInsight.contains('☕')) {
       icon = CupertinoIcons.bag_fill;
-      title = "Porsi Gaya Hidup";
-    } else if (rawInsight.contains("kosong")) {
+      iconColor = isDark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
+      title = 'Porsi Gaya Hidup';
+    } else if (rawInsight.contains('kosong')) {
       icon = CupertinoIcons.tray_fill;
-      title = "Menunggu Transaksi";
+      iconColor = secondaryTextColor;
+      title = 'Menunggu Transaksi';
     }
 
     return Padding(
@@ -875,21 +1032,13 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 40,
-            height: 40,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.065)
-                  : const Color(0xFF0F172A).withValues(alpha: 0.045),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.04),
-                width: 0.8,
-              ),
+              color: iconColor.withValues(alpha: isDark ? 0.16 : 0.10),
+              borderRadius: BorderRadius.circular(11),
             ),
-            child: Icon(icon, color: iconColor, size: 19),
+            child: Icon(icon, color: iconColor, size: 18),
           ),
           const SizedBox(width: 13),
           Expanded(
@@ -907,7 +1056,7 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 3.5),
+                const SizedBox(height: 3),
                 Text(
                   body,
                   style: TextStyle(
@@ -928,7 +1077,8 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
   Widget _buildLegendItem({
     required String label,
     required String percentage,
-    required String target,
+    required String amountLabel,
+    String? target,
     required Color color,
     required Color textColor,
     required Color secondaryTextColor,
@@ -951,7 +1101,7 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
                   percentage,
                   style: TextStyle(
                     color: textColor,
-                    fontSize: 14.5,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w700,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -974,16 +1124,20 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 1.5),
-          Text(
-            target,
-            style: TextStyle(
-              color: secondaryTextColor,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
-              letterSpacing: -0.1,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              target != null ? '$amountLabel • $target' : amountLabel,
+              style: TextStyle(
+                color: secondaryTextColor,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+                letterSpacing: -0.1,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              maxLines: 1,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),
@@ -991,7 +1145,7 @@ class _AIInsightsScreenState extends State<AIInsightsScreen>
   }
 }
 
-/// CustomPainter Ring Gauge gaya Apple Health / Activity
+/// CustomPainter Ring Gauge gaya Apple Health / Activity (halus tanpa seam di 100%)
 class _HealthRingPainter extends CustomPainter {
   final double progress;
   final Color color;
@@ -1010,11 +1164,10 @@ class _HealthRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    const double strokeWidth = 10.5;
+    const double strokeWidth = 8.5;
     final double radius = (math.min(size.width, size.height) - strokeWidth) / 2;
     final rect = Rect.fromCircle(center: center, radius: radius);
 
-    // Background track
     final trackPaint = Paint()
       ..color = trackColor
       ..style = PaintingStyle.stroke
@@ -1043,11 +1196,13 @@ class _HealthRingPainter extends CustomPainter {
                 Color(0xFF2563EB),
                 Color(0xFF93C5FD),
               ]
-            : [
-                color.withValues(alpha: 0.72),
-                color,
-                color,
-              ],
+            : (progress >= 0.99
+                ? [color, color, color]
+                : [
+                    color.withValues(alpha: 0.72),
+                    color,
+                    color,
+                  ]),
         transform: GradientRotation(startAngle),
       ).createShader(rect);
 
@@ -1068,10 +1223,14 @@ class _HealthRingPainter extends CustomPainter {
 class _HeroAuroraBackdropPainter extends CustomPainter {
   final double scanPhase;
   final bool isScanning;
+  final bool isDark;
+  final Color accentColor;
 
   const _HeroAuroraBackdropPainter({
     required this.scanPhase,
     required this.isScanning,
+    required this.isDark,
+    required this.accentColor,
   });
 
   @override
@@ -1080,58 +1239,60 @@ class _HeroAuroraBackdropPainter extends CustomPainter {
     final h = size.height;
     final rect = Offset.zero & size;
 
-    // Base titanium silver frost (tenang, menyatu dengan estetika kaca Apple)
     final basePaint = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [
-          Color(0xFFEAF1FC),
-          Color(0xFFF3F6FC),
-          Color(0xFFE4ECF8),
-        ],
+        colors: isDark
+            ? const [
+                Color(0xFF101728),
+                Color(0xFF151E34),
+                Color(0xFF0E1424),
+              ]
+            : const [
+                Color(0xFFE7EFFC),
+                Color(0xFFF3F6FC),
+                Color(0xFFE1EBF9),
+              ],
       ).createShader(rect);
     canvas.drawRect(rect, basePaint);
 
     final angle = scanPhase * 2 * math.pi;
 
-    // 1. Soft Cobalt Blue glow
     final c1 = Offset(
       w * 0.24 + (isScanning ? math.cos(angle) * 28 : 0),
       h * 0.30 + (isScanning ? math.sin(angle) * 14 : 0),
     );
     canvas.drawCircle(
       c1,
-      w * 0.42,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFF007AFF).withValues(alpha: 0.24),
-            const Color(0xFF007AFF).withValues(alpha: 0.0),
-          ],
-        ).createShader(Rect.fromCircle(center: c1, radius: w * 0.42)),
-    );
-
-    // 2. Soft Sky Ice Sheen (leher transisi antar dua tetesan kaca)
-    final c2 = Offset(
-      w * 0.68 - (isScanning ? math.sin(angle) * 24 : 0),
-      h * 0.68 + (isScanning ? math.cos(angle) * 14 : 0),
-    );
-    canvas.drawCircle(
-      c2,
       w * 0.44,
       Paint()
         ..shader = RadialGradient(
           colors: [
-            const Color(0xFF60A5FA).withValues(alpha: 0.24),
-            const Color(0xFF93C5FD).withValues(alpha: 0.08),
+            accentColor.withValues(alpha: isDark ? 0.28 : 0.22),
+            accentColor.withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromCircle(center: c1, radius: w * 0.44)),
+    );
+
+    final c2 = Offset(
+      w * 0.72 - (isScanning ? math.sin(angle) * 24 : 0),
+      h * 0.68 + (isScanning ? math.cos(angle) * 14 : 0),
+    );
+    canvas.drawCircle(
+      c2,
+      w * 0.46,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF5AC8FA).withValues(alpha: isDark ? 0.18 : 0.24),
+            const Color(0xFF93C5FD).withValues(alpha: 0.07),
             Colors.transparent,
           ],
           stops: const [0.0, 0.55, 1.0],
-        ).createShader(Rect.fromCircle(center: c2, radius: w * 0.44)),
+        ).createShader(Rect.fromCircle(center: c2, radius: w * 0.46)),
     );
 
-    // 3. Subtle Slate Depth di sudut bawah
     final c3 = Offset(w * 0.22, h * 0.86);
     canvas.drawCircle(
       c3,
@@ -1139,7 +1300,7 @@ class _HeroAuroraBackdropPainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: [
-            const Color(0xFF94A3B8).withValues(alpha: 0.16),
+            const Color(0xFF64748B).withValues(alpha: isDark ? 0.20 : 0.12),
             Colors.transparent,
           ],
         ).createShader(Rect.fromCircle(center: c3, radius: w * 0.34)),
@@ -1149,6 +1310,8 @@ class _HeroAuroraBackdropPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _HeroAuroraBackdropPainter oldDelegate) {
     return oldDelegate.scanPhase != scanPhase ||
-        oldDelegate.isScanning != isScanning;
+        oldDelegate.isScanning != isScanning ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.accentColor != accentColor;
   }
 }

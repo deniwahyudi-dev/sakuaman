@@ -15,6 +15,7 @@ import '../theme/saku_theme.dart';
 import '../utils/rupiah_input_formatter.dart';
 import 'bank_logo_badge.dart';
 import 'bouncy_touch_wrapper.dart';
+import 'floating_glass_sheet.dart';
 
 /// Full-Screen Apple VisionOS Live Camera Scanner untuk Nota Fisik & E-Receipt
 class ReceiptScannerSheet extends StatefulWidget {
@@ -78,6 +79,40 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
   String? _scanFeedbackMessage;
   Timer? _feedbackTimer;
   Timer? _deferredInitTimer;
+  Offset? _focusPointNormalized;
+  Timer? _focusIndicatorTimer;
+
+  List<String> get _knownMerchants {
+    if (widget.transactions.isEmpty) return const [];
+    final counts = <String, int>{};
+    final canonical = <String, String>{};
+
+    for (final tx in widget.transactions) {
+      final raw = tx.title.trim();
+      final lower = raw.toLowerCase();
+      if (raw.length < 3 || raw.length > 42) continue;
+      if (RegExp(r'^(?:rp\.?|idr)\s*[0-9.,]*', caseSensitive: false).hasMatch(raw)) {
+        continue;
+      }
+      if (lower == 'belanja toko' ||
+          lower == 'merchant qris' ||
+          lower == 'transaksi qr' ||
+          lower == 'pembayaran qr' ||
+          lower == 'tagihan utilitas' ||
+          lower.startsWith('pengeluaran ') ||
+          lower.startsWith('pemasukan ') ||
+          lower.startsWith('pembayaran ')) {
+        continue;
+      }
+      final key = lower.replaceAll(RegExp(r'\s+'), ' ');
+      counts[key] = (counts[key] ?? 0) + 1;
+      canonical.putIfAbsent(key, () => raw);
+    }
+
+    final keys = canonical.keys.toList()
+      ..sort((a, b) => (counts[b] ?? 0).compareTo(counts[a] ?? 0));
+    return keys.take(50).map((k) => canonical[k]!).toList();
+  }
 
   @override
   void initState() {
@@ -166,18 +201,36 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
             ? ImageFormatGroup.nv21
             : ImageFormatGroup.bgra8888;
 
-        final controller = CameraController(
+        CameraController controller = CameraController(
           backCamera,
-          ResolutionPreset.high,
+          ResolutionPreset.veryHigh,
           enableAudio: false,
           imageFormatGroup: formatGroup,
         );
 
-        await controller.initialize();
+        try {
+          await controller.initialize();
+        } catch (_) {
+          await controller.dispose();
+          controller = CameraController(
+            backCamera,
+            ResolutionPreset.high,
+            enableAudio: false,
+            imageFormatGroup: formatGroup,
+          );
+          await controller.initialize();
+        }
         if (!mounted || _isDisposed) {
           await controller.dispose();
           return;
         }
+
+        try {
+          await controller.setFocusMode(FocusMode.auto);
+        } catch (_) {}
+        try {
+          await controller.setExposureMode(ExposureMode.auto);
+        } catch (_) {}
 
         setState(() {
           _activeCamera = backCamera;
@@ -192,11 +245,45 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
     }
   }
 
+  Future<void> _onTapToFocus(
+    TapDownDetails details,
+    double boxWidth,
+    double boxHeight,
+  ) async {
+    final ctrl = _cameraController;
+    if (ctrl == null || !ctrl.value.isInitialized || boxWidth <= 0 || boxHeight <= 0) {
+      return;
+    }
+
+    final nx = (details.localPosition.dx / boxWidth).clamp(0.05, 0.95);
+    final ny = (details.localPosition.dy / boxHeight).clamp(0.05, 0.95);
+
+    HapticFeedback.selectionClick();
+    _focusIndicatorTimer?.cancel();
+    if (mounted) {
+      setState(() => _focusPointNormalized = Offset(nx, ny));
+    }
+    _focusIndicatorTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted && !_isDisposed) {
+        setState(() => _focusPointNormalized = null);
+      }
+    });
+
+    try {
+      await ctrl.setFocusMode(FocusMode.auto);
+      await ctrl.setFocusPoint(Offset(nx, ny));
+    } catch (_) {}
+    try {
+      await ctrl.setExposurePoint(Offset(nx, ny));
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
     _feedbackTimer?.cancel();
     _deferredInitTimer?.cancel();
+    _focusIndicatorTimer?.cancel();
     _laserController.dispose();
     _merchantController.dispose();
     _amountController.dispose();
@@ -295,6 +382,7 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
         final parsed = ReceiptParserEngine.parseQrPayload(
           raw,
           allowGenericQr: false,
+          knownMerchants: _knownMerchants,
         );
         if (parsed != null) {
           await _stopQrStreamSafely();
@@ -571,6 +659,7 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
       ParsedReceiptResult? parsed;
 
       // Prioritas 1: QR pembayaran / e-receipt bila foto berisi QRIS/e-nota
+      final knownMerchants = _knownMerchants;
       for (final barcode in barcodes) {
         final raw = (barcode.rawValue ?? barcode.displayValue ?? '').trim();
         if (raw.isEmpty) continue;
@@ -579,6 +668,7 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
             raw,
             fallbackOcrText: alignedOcrText,
             allowGenericQr: true,
+            knownMerchants: knownMerchants,
           );
           if (parsed != null) break;
         }
@@ -586,7 +676,10 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
 
       // Prioritas 2: OCR Struk fisik / digital
       if (parsed == null && alignedOcrText.trim().isNotEmpty) {
-        parsed = ReceiptParserEngine.parseReceiptText(alignedOcrText);
+        parsed = ReceiptParserEngine.parseReceiptText(
+          alignedOcrText,
+          knownMerchants: knownMerchants,
+        );
       }
 
       if (!mounted) return;
@@ -623,6 +716,7 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
             top: line.boundingBox.top,
             bottom: line.boundingBox.bottom,
             left: line.boundingBox.left,
+            right: line.boundingBox.right,
           ),
         );
       }
@@ -706,11 +800,16 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+            SheetDragHandle(
+              color: primaryText.withValues(alpha: isDark ? 0.34 : 0.32),
+              margin: const EdgeInsets.only(top: 10, bottom: 2),
+            ),
+
             // ── 1. HEADER BERSIH ALA APPLE ──
             Padding(
               padding: widget.embeddedInMorph
-                  ? const EdgeInsets.fromLTRB(16, 12, 12, 8)
-                  : const EdgeInsets.fromLTRB(18, 14, 14, 10),
+                  ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
+                  : const EdgeInsets.fromLTRB(18, 6, 18, 10),
               child: Row(
                 children: [
                   Container(
@@ -732,39 +831,6 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
                         fontSize: 15.5,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.3,
-                      ),
-                    ),
-                  ),
-                  BouncyTouchWrapper(
-                    scaleFactor: 0.88,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      _closeSheet();
-                    },
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: pillBg,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: pillBorder,
-                              width: 0.9,
-                            ),
-                          ),
-                          child: Center(
-                            child: Icon(
-                              CupertinoIcons.xmark,
-                              color: primaryText,
-                              size: 14.5,
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                   ),
@@ -1023,20 +1089,25 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
               width: 1.0,
             ),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_isCameraInitialized && _cameraController != null)
-                  FittedBox(
-                    fit: BoxFit.cover,
-                    child: SizedBox(
-                      width: _cameraController!.value.previewSize?.height ?? boxWidth,
-                      height: _cameraController!.value.previewSize?.width ?? targetHeight,
-                      child: CameraPreview(_cameraController!),
-                    ),
-                  )
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (_isCameraInitialized && _cameraController != null)
+                ? (details) => _onTapToFocus(details, boxWidth, targetHeight)
+                : null,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_isCameraInitialized && _cameraController != null)
+                    FittedBox(
+                      fit: BoxFit.cover,
+                      child: SizedBox(
+                        width: _cameraController!.value.previewSize?.height ?? boxWidth,
+                        height: _cameraController!.value.previewSize?.width ?? targetHeight,
+                        child: CameraPreview(_cameraController!),
+                      ),
+                    )
                 else
                   Container(
                     decoration: BoxDecoration(
@@ -1172,6 +1243,34 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
                     ),
                   ),
 
+                if (_focusPointNormalized != null)
+                  Positioned(
+                    left: (_focusPointNormalized!.dx * boxWidth - 24)
+                        .clamp(12.0, (boxWidth - 60.0).clamp(12.0, boxWidth)),
+                    top: (_focusPointNormalized!.dy * targetHeight - 24)
+                        .clamp(12.0, (targetHeight - 60.0).clamp(12.0, targetHeight)),
+                    child: IgnorePointer(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: SakuTheme.cyberCyan.withValues(alpha: 0.92),
+                            width: 1.6,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: SakuTheme.cyberCyan.withValues(alpha: 0.28),
+                              blurRadius: 10,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
                 if (_showShutterFlash)
                   Positioned.fill(
                     child: IgnorePointer(
@@ -1181,6 +1280,7 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
                     ),
                   ),
               ],
+            ),
             ),
           ),
         );
@@ -1226,6 +1326,8 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
                     Expanded(
                       child: CupertinoTextField(
                         controller: _merchantController,
+                        textCapitalization: TextCapitalization.words,
+                        clearButtonMode: OverlayVisibilityMode.editing,
                         placeholder: "Nama toko / merchant",
                         placeholderStyle: TextStyle(
                           color: SakuTheme.lightTextSecondary.withValues(alpha: 0.50),
@@ -1511,17 +1613,27 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
   }
 
   Widget _buildWalletQuickSelector() {
-    return SizedBox(
-      height: 36,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        itemCount: widget.wallets.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 7),
-        itemBuilder: (context, index) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (_) {},
+      onHorizontalDragUpdate: (_) {},
+      onHorizontalDragEnd: (_) {},
+      child: SizedBox(
+        height: 36,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          physics: const ClampingScrollPhysics(),
+          itemCount: widget.wallets.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 7),
+          itemBuilder: (context, index) {
           final w = widget.wallets[index];
           final isSelected = _selectedWallet?.id == w.id;
-          final shortName = w.name.split('(').first.trim();
+          final baseName = w.name.split('(').first.trim();
+          final hasSameName = widget.wallets.where((x) => x.name == w.name).length > 1;
+          final cleanAcc = w.maskedAccountNo.replaceAll('•', '').trim();
+          final shortName = hasSameName && cleanAcc.isNotEmpty
+              ? '$baseName · $cleanAcc'
+              : baseName;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
@@ -1573,6 +1685,7 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
           );
         },
       ),
+      ),
     );
   }
 
@@ -1583,7 +1696,10 @@ class _ReceiptScannerSheetState extends State<ReceiptScannerSheet>
     final hasPaperTender = res.paidAmount != null && res.paidAmount! > 0;
 
     final double baseMoney = hasWallet
-        ? wallet.calculateBalance(widget.transactions)
+        ? wallet.calculateBalance(
+            widget.transactions,
+            allWallets: widget.wallets,
+          )
         : (res.paidAmount ?? 0.0);
     final double remainingMoney = baseMoney - currentAmount;
     final bool isDeficit = remainingMoney < 0;

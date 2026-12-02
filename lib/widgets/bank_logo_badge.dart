@@ -27,8 +27,9 @@ class BankLogoBadge extends StatelessWidget {
     final k = bankKey.toLowerCase().trim();
     final n = (name ?? '').toLowerCase().trim();
 
+    if (k.contains('blu') || n.contains('blu')) return _BankType.blu;
+    if (k.contains('danamon') || n.contains('danamon')) return _BankType.danamon;
     if (k.contains('bca') || n.contains('bca') || n.contains('central asia')) {
-      if (k.contains('blu') || n.contains('blu')) return _BankType.blu;
       return _BankType.bca;
     }
     if (k.contains('dana') || n.contains('dana')) return _BankType.dana;
@@ -44,7 +45,6 @@ class BankLogoBadge extends StatelessWidget {
     if (k.contains('bsi') || n.contains('bsi') || n.contains('syariah indonesia')) return _BankType.bsi;
     if (k.contains('cimb') || n.contains('cimb') || n.contains('niaga')) return _BankType.cimb;
     if (k.contains('permata') || n.contains('permata')) return _BankType.permata;
-    if (k.contains('danamon') || n.contains('danamon')) return _BankType.danamon;
     if (k.contains('btn') || n.contains('btn')) return _BankType.btn;
     if (k.contains('cash') || k.contains('tunai') || n.contains('cash') || n.contains('tunai') || n.contains('dompet')) return _BankType.cash;
 

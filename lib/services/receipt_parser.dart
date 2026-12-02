@@ -7,12 +7,14 @@ class ReceiptOcrLine {
   final double top;
   final double bottom;
   final double left;
+  final double right;
 
   const ReceiptOcrLine({
     required this.text,
     required this.top,
     required this.bottom,
     required this.left,
+    this.right = 0.0,
   });
 
   double get centerY => (top + bottom) / 2.0;
@@ -134,7 +136,34 @@ class ReceiptParserEngine {
     final buffer = StringBuffer();
     for (final row in rows) {
       row.sort((a, b) => a.left.compareTo(b.left));
-      buffer.writeln(row.map((l) => l.text.trim()).join('   '));
+      final avgHeight =
+          row.fold<double>(0, (s, l) => s + l.height) / row.length;
+      final rowBuf = StringBuffer();
+      for (int i = 0; i < row.length; i++) {
+        final piece = row[i].text.trim();
+        if (piece.isEmpty) continue;
+        if (rowBuf.isNotEmpty) {
+          final prev = row[i - 1];
+          if (prev.right > prev.left) {
+            final gap = row[i].left - prev.right;
+            if (gap <= avgHeight * 0.06 &&
+                RegExp(r'[a-zA-Z0-9]$').hasMatch(prev.text.trim()) &&
+                RegExp(r'^[a-zA-Z0-9]').hasMatch(piece)) {
+              // Pecahan kata pada baris yang sama tanpa spasi visual berarti
+            } else if (gap < avgHeight * 1.35) {
+              rowBuf.write(' ');
+            } else {
+              rowBuf.write('   ');
+            }
+          } else {
+            rowBuf.write('   ');
+          }
+        }
+        rowBuf.write(piece);
+      }
+      if (rowBuf.isNotEmpty) {
+        buffer.writeln(rowBuf.toString());
+      }
     }
     return buffer.toString().trim();
   }
@@ -179,6 +208,7 @@ class ReceiptParserEngine {
     String rawPayload, {
     String? fallbackOcrText,
     bool allowGenericQr = false,
+    List<String> knownMerchants = const [],
   }) {
     final payload = rawPayload.trim();
     if (payload.isEmpty) return null;
@@ -201,14 +231,17 @@ class ReceiptParserEngine {
         // Jika QRIS statis (tag 54 kosong), coba baca nominal layar/banner dari OCR bila ada
         ParsedReceiptResult? ocrFallback;
         if (fallbackOcrText != null && fallbackOcrText.trim().isNotEmpty) {
-          ocrFallback = parseReceiptText(fallbackOcrText);
+          ocrFallback = parseReceiptText(
+            fallbackOcrText,
+            knownMerchants: knownMerchants,
+          );
           if (amount <= 0 && ocrFallback != null && ocrFallback.amount > 0) {
             amount = ocrFallback.amount;
           }
         }
 
         final merchant = rawMerchant.isNotEmpty
-            ? _cleanMerchantName(rawMerchant)
+            ? _finalizeMerchantName(rawMerchant, knownMerchants: knownMerchants)
             : (ocrFallback?.merchant ?? 'Merchant QRIS');
 
         final acquirerSource = _detectQrAcquirerSource(tags);
@@ -262,7 +295,7 @@ class ReceiptParserEngine {
                   .toString();
           final amount = _parseAmountToken(amountRaw) ?? 0.0;
           final merchant = merchantRaw.isNotEmpty
-              ? _cleanMerchantName(merchantRaw)
+              ? _finalizeMerchantName(merchantRaw, knownMerchants: knownMerchants)
               : 'Transaksi QR';
           if (merchantRaw.isNotEmpty || amount > 0) {
             return ParsedReceiptResult(
@@ -294,8 +327,10 @@ class ReceiptParserEngine {
         final hostLabel = uri.host.replaceFirst('www.', '').split('.').first;
         final fallbackMerchant =
             hostLabel.isNotEmpty ? _cleanMerchantName(hostLabel) : 'Pembayaran QR';
-        final merchant =
-            merchantStr.trim().isNotEmpty ? _cleanMerchantName(merchantStr) : fallbackMerchant;
+        final merchant = merchantStr.trim().isNotEmpty
+            ? _finalizeMerchantName(merchantStr, knownMerchants: knownMerchants)
+            : (_matchKnownMerchant(fallbackMerchant, knownMerchants) ??
+                fallbackMerchant);
         return ParsedReceiptResult(
           merchant: merchant,
           amount: parsedAmt,
@@ -313,7 +348,10 @@ class ReceiptParserEngine {
 
     // 4. Multi-line teks nota terenkode di dalam QR
     if (payload.contains('\n')) {
-      final parsedText = parseReceiptText(payload);
+      final parsedText = parseReceiptText(
+        payload,
+        knownMerchants: knownMerchants,
+      );
       if (parsedText != null && (parsedText.amount > 0 || allowGenericQr)) {
         return parsedText.copyWith(isQrScan: true, source: 'QRIS');
       }
@@ -327,7 +365,11 @@ class ReceiptParserEngine {
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
-      final merchantGuess = _extractHeaderMerchant(lines) ?? 'Transaksi QR';
+      final merchantGuess = _extractHeaderMerchant(
+            lines,
+            knownMerchants: knownMerchants,
+          ) ??
+          'Transaksi QR';
       return ParsedReceiptResult(
         merchant: merchantGuess,
         amount: amount,
@@ -345,7 +387,10 @@ class ReceiptParserEngine {
   }
 
   /// Ekstraksi fleksibel teks nota fisik / digital (Alfamart, Indomaret, Coffee shop, Resto, SPBU, toko bebas)
-  static ParsedReceiptResult? parseReceiptText(String rawText) {
+  static ParsedReceiptResult? parseReceiptText(
+    String rawText, {
+    List<String> knownMerchants = const [],
+  }) {
     if (rawText.trim().isEmpty) return null;
 
     final lower = rawText.toLowerCase();
@@ -355,8 +400,12 @@ class ReceiptParserEngine {
         .where((e) => e.isNotEmpty)
         .toList();
 
-    // 1. Deteksi Merchant, Kategori & Sumber Bayar (Known Brands -> Smart Header Fallback)
-    final meta = _detectMerchantAndMeta(lines, lower);
+    // 1. Deteksi Merchant, Kategori & Sumber Bayar (Known Brands -> Merchant Memory -> Smart Header Fallback)
+    final meta = _detectMerchantAndMeta(
+      lines,
+      lower,
+      knownMerchants: knownMerchants,
+    );
 
     // 2. Deteksi Total Nominal Belanja, Dibayar (Tunai/QRIS), & Kembalian secara fleksibel
     final amountInfo = _extractAmountDetails(rawText);
@@ -365,18 +414,24 @@ class ReceiptParserEngine {
     // 3. Deteksi Tanggal
     final detectedDate = _extractDate(rawText);
 
-    // 4. Deteksi Daftar Barang / Ringkasan Baris (bersih dari alamat, no HP, & header toko)
+    // 4. Deteksi Daftar Barang / Ringkasan Baris (bersih dari alamat, kota, no HP, & header toko)
     final merchantLower = meta.merchant.toLowerCase();
+    final merchantCompact = _compactMerchantKey(meta.merchant);
     final items = <String>[];
     for (int i = 0; i < lines.length; i++) {
       final line = lines[i];
       final l = line.toLowerCase();
       if (line.length <= 3) continue;
       if (_isNoiseMetaLine(l) || _isAddressOrHeaderNoise(l)) continue;
+      if (_isLikelyCityOrAddressLine(line)) continue;
       if (i == 0 && _extractMoneyTokensFromLine(line, allowPlainIntegers: false).isEmpty) {
         continue;
       }
-      if (merchantLower.length >= 4 && l.contains(merchantLower)) continue;
+      if (merchantLower.length >= 4 &&
+          (l.contains(merchantLower) ||
+              (merchantCompact.length >= 5 && _compactMerchantKey(line) == merchantCompact))) {
+        continue;
+      }
       if (l.contains('total') ||
           l.contains('tunai') ||
           l.contains('cash') ||
@@ -508,8 +563,9 @@ class ReceiptParserEngine {
 
   static ({String merchant, String category, String source}) _detectMerchantAndMeta(
     List<String> lines,
-    String lower,
-  ) {
+    String lower, {
+    List<String> knownMerchants = const [],
+  }) {
     String merchant = '';
     String category = '';
     final String normalizedLower = _normalizeOcrKeywordText(lower);
@@ -654,8 +710,43 @@ class ReceiptParserEngine {
       category = 'Tagihan';
     }
 
+    if (merchant.isEmpty && knownMerchants.isNotEmpty) {
+      final headerCandidates = lines
+          .take(7)
+          .where((raw) => !_isNonMerchantHeaderLine(raw))
+          .map(_stripTrailingContact)
+          .where((c) => c.length >= 3)
+          .toList();
+      for (int i = 0; i < headerCandidates.length; i++) {
+        final directMatch = _matchKnownMerchant(
+          headerCandidates[i],
+          knownMerchants,
+        );
+        if (directMatch != null) {
+          merchant = directMatch;
+          break;
+        }
+        if (i + 1 < headerCandidates.length &&
+            headerCandidates[i].length <= 24 &&
+            headerCandidates[i + 1].length <= 24) {
+          final mergedMatch = _matchKnownMerchant(
+            '${headerCandidates[i]} ${headerCandidates[i + 1]}',
+            knownMerchants,
+          );
+          if (mergedMatch != null) {
+            merchant = mergedMatch;
+            break;
+          }
+        }
+      }
+    }
+
     if (merchant.isEmpty) {
-      merchant = _extractHeaderMerchant(lines) ?? 'Belanja Toko';
+      merchant = _extractHeaderMerchant(
+            lines,
+            knownMerchants: knownMerchants,
+          ) ??
+          'Belanja Toko';
     }
     if (category.isEmpty) {
       category = _predictCategory(merchant, normalizedLower);
@@ -720,56 +811,56 @@ class ReceiptParserEngine {
     return 'Manual';
   }
 
-  static String? _extractHeaderMerchant(List<String> lines) {
-    for (final raw in lines.take(7)) {
-      final line = raw.trim();
-      final lower = line.toLowerCase();
-      if (line.length < 3 || line.length > 42) continue;
-      if (!RegExp(r'[a-zA-Z]{2,}').hasMatch(line)) continue;
-      if (_isNoiseMetaLine(lower)) continue;
-      if (RegExp(r'^[-=*_.\s]+$').hasMatch(line)) continue;
-      if (lower.startsWith('jl') ||
-          lower.startsWith('jalan') ||
-          lower.startsWith('ruko') ||
-          lower.startsWith('komp') ||
-          lower.startsWith('mall') ||
-          lower.startsWith('plaza') ||
-          lower.startsWith('telp') ||
-          lower.startsWith('tlp') ||
-          lower.startsWith('wa ') ||
-          lower.startsWith('npwp') ||
-          lower.startsWith('kasir') ||
-          lower.startsWith('no.') ||
-          lower.startsWith('no ') ||
-          lower.startsWith('tgl') ||
-          lower.startsWith('tanggal') ||
-          lower.startsWith('struk') ||
-          lower.startsWith('nota') ||
-          lower.startsWith('receipt') ||
-          lower.startsWith('invoice') ||
-          lower.startsWith('selamat') ||
-          lower.startsWith('welcome')) {
-        continue;
-      }
-      if (_datePattern.hasMatch(line) && line.length < 18) continue;
+  static String _stripTrailingContact(String raw) {
+    return raw
+        .trim()
+        .replaceFirst(
+          RegExp(r'\s*(?:[/|•\-]\s*)?(?:\+?62|0)8[0-9\-\s]{6,}.*$'),
+          '',
+        )
+        .replaceFirst(
+          RegExp(r'\s*\b(?:telp|tlp|hp|wa)\b.*$', caseSensitive: false),
+          '',
+        )
+        .trim();
+  }
 
-      // Bersihkan buntut nomor HP / kontak di baris judul toko (mis. "/ 081386118435")
-      final strippedContact = line
-          .replaceFirst(
-            RegExp(r'\s*(?:[/|•\-]\s*)?(?:\+?62|0)8[0-9\-\s]{6,}.*$'),
-            '',
-          )
-          .replaceFirst(
-            RegExp(r'\s*\b(?:telp|tlp|hp|wa)\b.*$', caseSensitive: false),
-            '',
-          )
-          .trim();
-      if (strippedContact.length >= 3) {
-        return _cleanMerchantName(strippedContact);
-      }
-      return _cleanMerchantName(line);
+  static String? _extractHeaderMerchant(
+    List<String> lines, {
+    List<String> knownMerchants = const [],
+  }) {
+    for (final raw in lines.take(7)) {
+      if (_isNonMerchantHeaderLine(raw)) continue;
+      final candidate = _stripTrailingContact(raw);
+      if (candidate.length < 3) continue;
+      return _finalizeMerchantName(candidate, knownMerchants: knownMerchants);
     }
     return null;
+  }
+
+  static bool _isNonMerchantHeaderLine(String raw) {
+    final rawLower = raw.trim().toLowerCase();
+    if (_isNoiseMetaLine(rawLower)) return true;
+
+    final line = _stripTrailingContact(raw);
+    final lower = line.toLowerCase();
+    if (line.length < 3 || line.length > 42) return true;
+    if (!RegExp(r'[a-zA-Z]{2,}').hasMatch(line)) return true;
+    if (RegExp(r'^[-=*_.\s#~/\\|]+$').hasMatch(line)) return true;
+    if (RegExp(r'^(?:rp\.?|idr)\s*[0-9.,]*\b', caseSensitive: false).hasMatch(line)) {
+      return true;
+    }
+    // Abaikan baris item belanja berharga ribuan di bagian atas nota (mis. "NASI PECEL 15.000")
+    if (RegExp(r'\s+[0-9]{1,3}(?:[.,][0-9]{3})+\s*$').hasMatch(line)) return true;
+    if (_isNoiseMetaLine(lower) || _isAddressOrHeaderNoise(lower)) return true;
+    if (_isLikelyCityOrAddressLine(line)) return true;
+    if (_datePattern.hasMatch(line) && line.length < 18) return true;
+    if (_timePattern.hasMatch(line) && line.length < 14) return true;
+    if (lower.startsWith('@') || lower.contains('powered by')) return true;
+
+    return RegExp(
+      r'^(?:ruko|komp|mall|plaza|cab\.?|cabang|branch|gerai|unit|outlet|telp|tlp|wa\s|npwp|kasir|cashier|operator|shift|no\.|no\s|tgl|tanggal|waktu|jam|date|time|struk|nota|receipt|invoice|selamat|welcome|terima\s+kasih|thank\s+you|meja|table|order|antrian|queue|trx|transaksi|bill|check|reprint|copy|duplicate|salinan|lunas|paid|merchant\s+id|mid|tid|nmid|ref|appr|batch|trace|pelanggan|customer|member|subtotal|total|diskon|discount|pajak|tax|pb1|ppn|tunai|cash|kembali|kembalian|change|qris)\b',
+    ).hasMatch(lower);
   }
 
   static bool _isNoiseMetaLine(String lower) {
@@ -783,6 +874,7 @@ class ReceiptParserEngine {
         lower.contains('fax') ||
         lower.contains('ig:') ||
         lower.contains('instagram') ||
+        lower.contains('tiktok') ||
         lower.contains('www.') ||
         lower.contains('http') ||
         lower.contains('wifi') ||
@@ -795,8 +887,262 @@ class ReceiptParserEngine {
         lower.contains('kabjpaten') ||
         lower.contains('tanda bukti') ||
         lower.contains('bukti pembayaran') ||
+        lower.contains('powered by') ||
         RegExp(r'\bno\.\s*\d').hasMatch(lower) ||
         RegExp(r'\b(?:\+?62|0)8[0-9\-]{8,}\b').hasMatch(lower);
+  }
+
+  static const Set<String> _locationPrefixes = {
+    'kota',
+    'kab',
+    'kabupaten',
+    'kec',
+    'kecamatan',
+    'kel',
+    'kelurahan',
+    'prov',
+    'provinsi',
+    'dki',
+    'diy',
+    'daerah',
+    'istimewa',
+    'pulau',
+    'raya',
+    'barat',
+    'timur',
+    'selatan',
+    'utara',
+    'tengah',
+    'pusat',
+    'tenggara',
+    'daya',
+    'indonesia',
+  };
+
+  static const Set<String> _indonesianCitiesAndProvinces = {
+    'jakarta',
+    'jakpus',
+    'jaksel',
+    'jaktim',
+    'jakbar',
+    'jakut',
+    'bogor',
+    'depok',
+    'tangerang',
+    'tangsel',
+    'bekasi',
+    'karawang',
+    'cikarang',
+    'cibubur',
+    'serpong',
+    'bsd',
+    'bintaro',
+    'bandung',
+    'cimahi',
+    'cirebon',
+    'tasikmalaya',
+    'garut',
+    'sukabumi',
+    'purwakarta',
+    'subang',
+    'sumedang',
+    'serang',
+    'cilegon',
+    'pandeglang',
+    'lebak',
+    'semarang',
+    'solo',
+    'surakarta',
+    'yogyakarta',
+    'jogja',
+    'jogjakarta',
+    'sleman',
+    'bantul',
+    'magelang',
+    'pekalongan',
+    'tegal',
+    'purwokerto',
+    'banyumas',
+    'cilacap',
+    'kebumen',
+    'purworejo',
+    'klaten',
+    'boyolali',
+    'sragen',
+    'karanganyar',
+    'wonogiri',
+    'sukoharjo',
+    'salatiga',
+    'kudus',
+    'pati',
+    'jepara',
+    'rembang',
+    'blora',
+    'kendal',
+    'batang',
+    'pemalang',
+    'brebes',
+    'surabaya',
+    'sidoarjo',
+    'gresik',
+    'lamongan',
+    'mojokerto',
+    'jombang',
+    'malang',
+    'batu',
+    'pasuruan',
+    'probolinggo',
+    'lumajang',
+    'jember',
+    'bondowoso',
+    'situbondo',
+    'banyuwangi',
+    'kediri',
+    'blitar',
+    'tulungagung',
+    'trenggalek',
+    'nganjuk',
+    'madiun',
+    'magetan',
+    'ngawi',
+    'ponorogo',
+    'pacitan',
+    'bojonegoro',
+    'tuban',
+    'bangkalan',
+    'sampang',
+    'pamekasan',
+    'sumenep',
+    'denpasar',
+    'badung',
+    'gianyar',
+    'tabanan',
+    'kuta',
+    'ubud',
+    'seminyak',
+    'canggu',
+    'bali',
+    'mataram',
+    'lombok',
+    'kupang',
+    'medan',
+    'binjai',
+    'deli',
+    'serdang',
+    'siantar',
+    'aceh',
+    'padang',
+    'bukittinggi',
+    'pekanbaru',
+    'dumai',
+    'batam',
+    'tanjungpinang',
+    'jambi',
+    'palembang',
+    'prabumulih',
+    'bengkulu',
+    'lampung',
+    'pontianak',
+    'singkawang',
+    'palangkaraya',
+    'banjarmasin',
+    'banjarbaru',
+    'samarinda',
+    'balikpapan',
+    'bontang',
+    'tarakan',
+    'manado',
+    'bitung',
+    'palu',
+    'kendari',
+    'makassar',
+    'parepare',
+    'gorontalo',
+    'ambon',
+    'ternate',
+    'jayapura',
+    'sorong',
+    'merauke',
+    'jawa',
+    'sumatera',
+    'sumatra',
+    'kalimantan',
+    'sulawesi',
+    'papua',
+    'nusa',
+    'banten',
+    'riau',
+    'kepulauan',
+    'maluku',
+    'nad',
+    'jabodetabek',
+    'jatim',
+    'jateng',
+    'jabar',
+    'sulsel',
+    'sumut',
+    'sumbar',
+    'kaltim',
+    'kalsel',
+  };
+
+  static bool _isLikelyCityOrAddressLine(String rawLine) {
+    final lower = rawLine.toLowerCase().trim();
+    if (lower.isEmpty) return false;
+
+    if (RegExp(
+      r'\b(?:jl\.?|jln\.?|jalan|kec\.?|kecamatan|kel\.?|kelurahan|kab\.?|kabupaten|kabjpaten|prov\.?|provinsi|perum\.?|perumahan|komp\.?|komplek|blok|kav\.?|kode\s*pos)\b',
+    ).hasMatch(lower)) {
+      return true;
+    }
+    if (RegExp(r'\brt\.?\s*0*\d+\b').hasMatch(lower) ||
+        RegExp(r'\brw\.?\s*0*\d+\b').hasMatch(lower)) {
+      return true;
+    }
+    if (RegExp(r'\bno\.?\s*\d{1,4}[a-z]?\b').hasMatch(lower) &&
+        RegExp(
+          r'\b(?:raya|blok|km|lt|lantai|rt|rw|surabaya|jakarta|bandung|semarang|yogyakarta|medan|makassar|malang|bekasi|depok|tangerang|bogor|sidoarjo|denpasar|solo)\b',
+        ).hasMatch(lower)) {
+      return true;
+    }
+
+    final tokens = lower
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) return false;
+
+    if (RegExp(r'^(?:cab\.?|cabang|branch|gerai|unit|outlet)$')
+        .hasMatch(tokens.first)) {
+      if (lower.contains(':') ||
+          lower.contains('-') ||
+          tokens.any((t) => RegExp(r'^\d+$').hasMatch(t))) {
+        return true;
+      }
+      final rest = tokens.skip(1).where((t) => !_locationPrefixes.contains(t));
+      if (rest.isNotEmpty && rest.every(_indonesianCitiesAndProvinces.contains)) {
+        return true;
+      }
+    }
+
+    int cityCount = 0;
+    for (final t in tokens) {
+      if (_indonesianCitiesAndProvinces.contains(t)) {
+        cityCount++;
+        continue;
+      }
+      if (_locationPrefixes.contains(t)) {
+        continue;
+      }
+      if (RegExp(r'^[1-9]\d{4}$').hasMatch(t)) {
+        continue;
+      }
+      if (t == 'id' || t == 'no') {
+        continue;
+      }
+      return false;
+    }
+    return cityCount >= 1;
   }
 
   static String _predictCategory(String merchant, String fullLower) {
@@ -916,6 +1262,8 @@ class ReceiptParserEngine {
     double grandTotal = 0.0;
     double plainTotal = 0.0;
     double subtotal = 0.0;
+    double taxAndFees = 0.0;
+    double discount = 0.0;
     double digitalTender = 0.0;
     double cashPaid = 0.0;
     double changeAmount = 0.0;
@@ -1007,6 +1355,25 @@ class ReceiptParserEngine {
         continue;
       }
 
+      if (!l.contains('npwp') &&
+          RegExp(
+            r'\b(?:ppn|pb1|pbi|pajak|tax|service\s+charge|biaya\s+(?:layanan|admin|service|jasa)|ongkir|ongkos\s+kirim|delivery\s+fee)\b',
+          ).hasMatch(l)) {
+        if (tokens.isNotEmpty) {
+          taxAndFees += tokens.last;
+        }
+        continue;
+      }
+
+      if (RegExp(
+        r'\b(?:total\s+hemat|anda\s+hemat|diskon|discount|potongan|voucher|promo)\b',
+      ).hasMatch(l)) {
+        if (tokens.isNotEmpty) {
+          discount += tokens.last;
+        }
+        continue;
+      }
+
       if (_containsAny(l, [
         'qris',
         'gopay',
@@ -1030,41 +1397,76 @@ class ReceiptParserEngine {
       }
     }
 
+    final double? tenderImpliedTotal =
+        (cashPaid > changeAmount && changeAmount > 0 && (cashPaid - changeAmount) >= 500)
+            ? (cashPaid - changeAmount)
+            : null;
+    final double? componentImpliedTotal =
+        (subtotal > 0 && (taxAndFees > 0 || discount > 0) && (subtotal + taxAndFees - discount) >= 500)
+            ? (subtotal + taxAndFees - discount)
+            : null;
+
     double resolvedTotal = 0.0;
     if (grandTotal > 0) {
       resolvedTotal = grandTotal;
     } else if (plainTotal > 0) {
       resolvedTotal = plainTotal;
+    } else if (componentImpliedTotal != null) {
+      resolvedTotal = componentImpliedTotal;
     } else if (subtotal > 0) {
       resolvedTotal = subtotal;
     } else if (digitalTender > 0) {
       resolvedTotal = digitalTender;
+    } else if (tenderImpliedTotal != null) {
+      resolvedTotal = tenderImpliedTotal;
     } else if (cashPaid > 0) {
-      if (changeAmount > 0 && cashPaid > changeAmount) {
-        resolvedTotal = cashPaid - changeAmount;
-      } else {
-        resolvedTotal = cashPaid;
+      resolvedTotal = cashPaid;
+    }
+
+    // Validasi logis & koreksi angka buram pada Total memakai bukti matematis (Bayar - Kembali)
+    if (tenderImpliedTotal != null) {
+      if (resolvedTotal <= 0 ||
+          resolvedTotal == cashPaid ||
+          (_looksLikeBlurryVariant(resolvedTotal, tenderImpliedTotal) &&
+              resolvedTotal != tenderImpliedTotal)) {
+        resolvedTotal = tenderImpliedTotal;
       }
+    }
+
+    // Hitung penjumlahan item baris (qty @ harga / daftar belanja) untuk validasi silang atau fallback
+    final double itemLinesSum = _computeItemLinesSum(
+      rawLines,
+      taxAndFees: taxAndFees,
+      discount: discount,
+    );
+
+    if (resolvedTotal > 0 &&
+        (grandTotal > 0 || plainTotal > 0) &&
+        tenderImpliedTotal == null) {
+      if (componentImpliedTotal != null &&
+          _looksLikeBlurryVariant(resolvedTotal, componentImpliedTotal)) {
+        resolvedTotal = componentImpliedTotal;
+      } else if (itemLinesSum >= 1000 &&
+          _looksLikeBlurryVariant(resolvedTotal, itemLinesSum)) {
+        resolvedTotal = itemLinesSum;
+      }
+    }
+
+    // Fallback tanpa label "Total": gunakan kalkulasi item (+ pajak - diskon) bila valid
+    if (resolvedTotal <= 0 && itemLinesSum >= 500) {
+      resolvedTotal = itemLinesSum;
     }
 
     if (resolvedTotal <= 0) {
       // Priority 4: Nominal dengan awalan Rp / IDR di baris non-noise
       final currencyMatches = <double>[];
-      final currencyRegex = RegExp(
-        r'(?:rp\.?|idr)\s*([0-9][0-9.,\s]{2,15})',
-        caseSensitive: false,
-      );
       for (final line in rawLines) {
         final l = line.toLowerCase();
         if (_containsAny(l, ['kembali', 'kembalian', 'change', 'hemat', 'diskon', 'discount'])) {
           continue;
         }
-        final sanitized = _stripDatesAndTimes(line);
-        for (final m in currencyRegex.allMatches(sanitized)) {
-          final parsed = _parseAmountToken(m.group(1) ?? '');
-          if (parsed != null && parsed >= 500 && parsed <= 100000000) {
-            currencyMatches.add(parsed);
-          }
+        if (l.contains('rp') || l.contains('idr')) {
+          currencyMatches.addAll(_extractMoneyTokensFromLine(line, allowPlainIntegers: true));
         }
       }
       if (currencyMatches.isNotEmpty) {
@@ -1073,11 +1475,8 @@ class ReceiptParserEngine {
     }
 
     if (resolvedTotal <= 0) {
-      // Priority 5: Angka berformat ribuan (titik/koma) di baris transaksi non-noise
+      // Priority 5: Angka berformat ribuan (titik/koma/shorthand) di baris transaksi non-noise
       final formattedMatches = <double>[];
-      final formattedRegex = RegExp(
-        r'\b([1-9][0-9]{0,2}(?:[.,]\s?[0-9]{3})+(?:[.,][0-9]{1,2})?)\b',
-      );
       for (final line in rawLines) {
         final l = line.toLowerCase();
         if (_isNoiseMetaLine(l) ||
@@ -1097,12 +1496,8 @@ class ReceiptParserEngine {
             ])) {
           continue;
         }
-        final sanitized = _stripDatesAndTimes(line);
-        for (final m in formattedRegex.allMatches(sanitized)) {
-          final parsed = _parseAmountToken(m.group(1) ?? '');
-          if (parsed != null && parsed >= 1000 && parsed <= 100000000) {
-            formattedMatches.add(parsed);
-          }
+        for (final val in _extractMoneyTokensFromLine(line, allowPlainIntegers: false)) {
+          if (val >= 1000) formattedMatches.add(val);
         }
       }
       if (formattedMatches.isNotEmpty) {
@@ -1121,6 +1516,179 @@ class ReceiptParserEngine {
     return (total: resolvedTotal, paid: paid, change: change);
   }
 
+  static bool _looksLikeBlurryVariant(double candidate, double reference) {
+    final a = candidate.round().toString();
+    final b = reference.round().toString();
+    if (a == b || a.length < 3 || b.length < 4) return false;
+    // Kasus angka depan terpotong/buram (mis. "8.500" vs "18.500" atau "3.000" vs "23.000")
+    if (a.length < b.length && b.endsWith(a) && (b.length - a.length) <= 2) {
+      return true;
+    }
+    // Kasus 1 digit salah baca OCR (mis. "13.500" vs "18.500")
+    if (a.length == b.length && _levenshteinDistance(a, b) == 1) {
+      return true;
+    }
+    return false;
+  }
+
+  static double _computeItemLinesSum(
+    List<String> rawLines, {
+    double taxAndFees = 0.0,
+    double discount = 0.0,
+  }) {
+    double sum = 0.0;
+    int itemCount = 0;
+
+    final atUnitRegex = RegExp(
+      r'@\s*((?:rp\.?|idr)?\s*[0-9OoDdQqIlZzSsBbG.,]+(?:\s*(?:rb|ribu|jt|juta|k))?)',
+      caseSensitive: false,
+    );
+    final trailingQtyBeforeAtRegex = RegExp(
+      r'\b([1-9][0-9]?(?:[.,][0-9]+)?)\s*(?:x|×|\*|pcs|porsi|cup|btl|bh)?\s*$',
+      caseSensitive: false,
+    );
+    final explicitQtyBeforeAtRegex = RegExp(
+      r'(?:^|\s)([1-9][0-9]?(?:[.,][0-9]+)?)\s*(?:x|×|\*|pcs|porsi|cup|btl|bh)\b',
+      caseSensitive: false,
+    );
+    final trailingEqMathRegex = RegExp(
+      r'\b([1-9][0-9]?)\s*[x×*]\s*((?:rp\.?|idr)?\s*[0-9OoDdQqIlZzSsBbG.,]+(?:\s*(?:rb|ribu|jt|juta|k))?)\s*=\s*$',
+      caseSensitive: false,
+    );
+
+    for (final line in rawLines) {
+      final l = _normalizeOcrKeywordText(line);
+      if (l.length <= 2) continue;
+      if (_isNoiseMetaLine(l) || _isAddressOrHeaderNoise(l)) continue;
+      if (_isLikelyCityOrAddressLine(line)) continue;
+      if (_containsAny(l, [
+            'kembali',
+            'kembalian',
+            'change',
+            'tunai',
+            'cash',
+            'qris',
+            'gopay',
+            'ovo',
+            'dana',
+            'shopeepay',
+            'spay',
+            'debit',
+            'kredit',
+            'credit',
+            'edc',
+            'transfer',
+            'ppn',
+            'pb1',
+            'pbi',
+            'pajak',
+            'tax',
+            'service charge',
+            'biaya layanan',
+            'biaya admin',
+            'biaya jasa',
+            'ongkir',
+            'ongkos kirim',
+            'delivery fee',
+            'harga/l',
+            'liter',
+            'npwp',
+            'trace',
+            'appr',
+            'ref',
+            'batch',
+            'poin',
+            'point',
+            'saldo',
+            'kasir',
+            'meja',
+          ]) ||
+          RegExp(
+            r'\b(?:total|subtotal|sub\s+total|jumlah|tagihan|total\s+hemat|anda\s+hemat|diskon|discount|potongan|voucher)\b',
+          ).hasMatch(l)) {
+        continue;
+      }
+      if (_datePattern.hasMatch(line) &&
+          _extractMoneyTokensFromLine(line, allowPlainIntegers: false).isEmpty) {
+        continue;
+      }
+
+      final lineTokens = _extractMoneyTokensFromLine(
+        line,
+        allowPlainIntegers: false,
+      );
+
+      // Cek ekspresi aritmetika qty @ harga atau "qty x harga ="
+      final atMatch = atUnitRegex.firstMatch(line);
+      if (atMatch != null) {
+        final beforeAt = line.substring(0, atMatch.start);
+        final qtyMatch = trailingQtyBeforeAtRegex.firstMatch(beforeAt) ??
+            explicitQtyBeforeAtRegex.firstMatch(beforeAt);
+        final qty = qtyMatch != null
+            ? double.tryParse((qtyMatch.group(1) ?? '').replaceAll(',', '.'))
+            : 1.0;
+        final unitTokens = _extractMoneyTokensFromLine(
+          atMatch.group(1) ?? '',
+          allowPlainIntegers: true,
+        );
+        if (qty != null && qty > 0 && unitTokens.isNotEmpty) {
+          final product = qty * unitTokens.first;
+          final afterAtTokens = _extractMoneyTokensFromLine(
+            line.substring(atMatch.end),
+            allowPlainIntegers: false,
+          );
+          final resolvedLine = afterAtTokens.isNotEmpty &&
+                  !_looksLikeBlurryVariant(afterAtTokens.last, product)
+              ? afterAtTokens.last
+              : product;
+          if (resolvedLine >= 500 && resolvedLine <= 50000000) {
+            sum += resolvedLine;
+            itemCount++;
+            continue;
+          }
+        }
+      }
+
+      final eqMatch = trailingEqMathRegex.firstMatch(line);
+      if (eqMatch != null) {
+        final qty = double.tryParse(eqMatch.group(1) ?? '');
+        final unitTokens = _extractMoneyTokensFromLine(
+          eqMatch.group(2) ?? '',
+          allowPlainIntegers: true,
+        );
+        if (qty != null && qty > 0 && unitTokens.isNotEmpty) {
+          final product = qty * unitTokens.first;
+          if (product >= 500 && product <= 50000000) {
+            sum += product;
+            itemCount++;
+            continue;
+          }
+        }
+      }
+
+      if (lineTokens.isEmpty) continue;
+      // Penjumlahan eksplisit pada 1 baris tanpa "=" (mis. "Nasi 15.000 + 5.000")
+      if (line.contains('+') && !line.contains('=') && lineTokens.length >= 2) {
+        final lineSum = lineTokens.fold(0.0, (acc, v) => acc + v);
+        if (lineSum >= 500 && lineSum <= 50000000) {
+          sum += lineSum;
+          itemCount++;
+          continue;
+        }
+      }
+
+      final lineTotal = lineTokens.last;
+      if (lineTotal >= 500 && lineTotal <= 50000000) {
+        sum += lineTotal;
+        itemCount++;
+      }
+    }
+
+    if (itemCount == 0 || sum <= 0) return 0.0;
+    final adjusted = sum + taxAndFees - discount;
+    return adjusted >= 500 ? adjusted : sum;
+  }
+
   static String _stripDatesAndTimes(String line) {
     return line
         .replaceAll(_datePattern, ' ')
@@ -1133,33 +1701,46 @@ class ReceiptParserEngine {
     required bool allowPlainIntegers,
   }) {
     final sanitized = _stripDatesAndTimes(line);
-    // Abaikan angka yang menempel dengan satuan seperti "2L", "5x", "15.20", "10%"
+    // Mendukung angka standar, singkatan Rupiah (rb/ribu/k/jt/juta), & pemulihan karakter OCR buram
     final tokenRegex = RegExp(
-      r'(?:rp\.?|idr)?\s*([0-9]+(?:[.,]\s?[0-9]{1,3})*)',
+      r'(?:(rp\.?|idr)\s*)?([0-9OoDdQqIlZzSsBbG|]+(?:[.,]\s?[0-9OoDdQqIlZzSsBbG|]{1,3})*(?:\s*(?:rb|ribu|jt|juta|k))?)',
       caseSensitive: false,
     );
 
     final results = <double>[];
     for (final m in tokenRegex.allMatches(sanitized)) {
-      final rawToken = (m.group(1) ?? '').trim();
+      final hasPrefix = (m.group(1) ?? '').trim().isNotEmpty;
+      final rawToken = (m.group(2) ?? '').trim();
       if (rawToken.isEmpty) continue;
+      if (!RegExp(r'[0-9]').hasMatch(rawToken)) continue;
+
+      if (!hasPrefix && m.start > 0) {
+        final prevChar = sanitized[m.start - 1];
+        if (RegExp(r'[a-zA-Z0-9]').hasMatch(prevChar)) continue;
+      }
 
       final afterIdx = m.end;
       if (afterIdx < sanitized.length) {
         final nextChar = sanitized[afterIdx].toLowerCase();
-        if (nextChar == 'x' || nextChar == '%' || nextChar == 'l' || nextChar == 'g') {
+        if (nextChar == '%' || RegExp(r'[a-zA-Z0-9]').hasMatch(nextChar)) {
           continue;
         }
       }
 
-      final hasSeparator = rawToken.contains('.') || rawToken.contains(',');
-      if (!hasSeparator && !allowPlainIntegers) continue;
-
-      final parsed = _parseAmountToken(rawToken);
+      final parsed = _parseMoneyCandidate(
+        rawToken,
+        hasCurrencyPrefix: hasPrefix,
+        allowPlainIntegers: allowPlainIntegers,
+      );
       if (parsed == null) continue;
 
-      // Filter tahun atau angka terlalu kecil seperti Qty/nomor meja
-      if (!hasSeparator && parsed >= 1900 && parsed <= 2100 && !line.toLowerCase().contains('rp')) {
+      final hasSeparatorOrSuffix = rawToken.contains('.') ||
+          rawToken.contains(',') ||
+          RegExp(r'(?:rb|ribu|jt|juta|k)$', caseSensitive: false).hasMatch(rawToken);
+      if (!hasSeparatorOrSuffix &&
+          parsed >= 1900 &&
+          parsed <= 2100 &&
+          !line.toLowerCase().contains('rp')) {
         continue;
       }
       if (parsed >= 500 && parsed <= 100000000) {
@@ -1167,6 +1748,96 @@ class ReceiptParserEngine {
       }
     }
     return results;
+  }
+
+  static double? _parseMoneyCandidate(
+    String rawToken, {
+    required bool hasCurrencyPrefix,
+    required bool allowPlainIntegers,
+  }) {
+    final suffixMatch = RegExp(
+      r'^([0-9OoDdQqIlZzSsBbG.,\s]+?)\s*(rb|ribu|jt|juta|k)$',
+      caseSensitive: false,
+    ).firstMatch(rawToken.trim());
+
+    if (suffixMatch != null) {
+      final baseRaw = (suffixMatch.group(1) ?? '').trim().replaceAll(',', '.');
+      final suffix = (suffixMatch.group(2) ?? '').toLowerCase();
+      final baseClean = RegExp(r'[a-zA-Z|]').hasMatch(baseRaw)
+          ? _mapOcrDigitConfusables(baseRaw)
+          : baseRaw;
+      if (RegExp(r'[^0-9.]').hasMatch(baseClean)) return null;
+      final baseVal = double.tryParse(baseClean);
+      if (baseVal == null || baseVal <= 0 || baseVal > 999) return null;
+      final multiplier =
+          (suffix == 'jt' || suffix == 'juta') ? 1000000.0 : 1000.0;
+      return baseVal * multiplier;
+    }
+
+    final compact = rawToken.replaceAll(RegExp(r'\s+'), '');
+    final hasSeparator = compact.contains('.') || compact.contains(',');
+    final hasLookalikeLetters = RegExp(r'[a-zA-Z|]').hasMatch(compact);
+
+    if (hasLookalikeLetters) {
+      final normalized = _mapOcrDigitConfusables(compact);
+      if (RegExp(r'[^0-9.,]').hasMatch(normalized)) return null;
+
+      final digitsOnlyLen = normalized.replaceAll(RegExp(r'[^0-9]'), '').length;
+      if (hasSeparator) {
+        final parts = normalized.split(RegExp(r'[.,]'));
+        final validGroupedThousands = parts.length >= 2 &&
+            parts.first.isNotEmpty &&
+            parts.first.length <= 3 &&
+            (parts.last.length == 3 ||
+                (parts.length >= 3 &&
+                    parts.skip(1).take(parts.length - 2).every((p) => p.length == 3) &&
+                    parts.last.length <= 2));
+        if (!validGroupedThousands) return null;
+      } else if (!hasCurrencyPrefix || digitsOnlyLen < 4) {
+        return null;
+      }
+      return _parseAmountToken(normalized);
+    }
+
+    if (!hasSeparator && !allowPlainIntegers) return null;
+    return _parseAmountToken(compact);
+  }
+
+  static String _mapOcrDigitConfusables(String input) {
+    final sb = StringBuffer();
+    for (int i = 0; i < input.length; i++) {
+      final ch = input[i];
+      switch (ch) {
+        case 'O':
+        case 'o':
+        case 'D':
+        case 'Q':
+          sb.write('0');
+          break;
+        case 'I':
+        case 'l':
+        case '|':
+          sb.write('1');
+          break;
+        case 'Z':
+        case 'z':
+          sb.write('2');
+          break;
+        case 'S':
+        case 's':
+          sb.write('5');
+          break;
+        case 'G':
+          sb.write('6');
+          break;
+        case 'B':
+          sb.write('8');
+          break;
+        default:
+          sb.write(ch);
+      }
+    }
+    return sb.toString();
   }
 
   static double? _parseAmountToken(String input) {
@@ -1275,6 +1946,329 @@ class ReceiptParserEngine {
       if (source.contains(k)) return true;
     }
     return false;
+  }
+
+  static const Set<String> _businessDictionaryWords = {
+    'zamzam',
+    'alfamart',
+    'alfamidi',
+    'indomaret',
+    'pertamina',
+    'starbucks',
+    'kenangan',
+    'nusantara',
+    'sejahtera',
+    'mandiri',
+    'sentosa',
+    'makmur',
+    'berkah',
+    'barokah',
+    'amanah',
+    'roastery',
+    'espresso',
+    'coffee',
+    'kopi',
+    'warung',
+    'restoran',
+    'restaurant',
+    'bakery',
+    'martabak',
+    'bakso',
+    'geprek',
+    'pecel',
+    'padang',
+    'sunda',
+    'palembang',
+    'apotek',
+    'laundry',
+    'minimarket',
+    'supermarket',
+    'photocopy',
+    'elektronik',
+    'furniture',
+    'barbershop',
+    'pancake',
+    'croissant',
+    'gelato',
+    'matcha',
+    'caramel',
+    'bismillah',
+    'alhamdulillah',
+    'alfatih',
+    'hidayah',
+    'syariah',
+    'kencana',
+    'mulia',
+    'utama',
+    'abadi',
+    'keluarga',
+    'bersama',
+    'bintang',
+    'cahaya',
+    'pelita',
+    'harmoni',
+    'delima',
+    'mutiara',
+    'permata',
+    'angkasa',
+    'buana',
+    'karya',
+    'citra',
+    'agung',
+    'segar',
+    'nikmat',
+    'lezat',
+    'sedap',
+    'mantap',
+    'istana',
+    'pondok',
+    'kedai',
+    'saung',
+    'dapur',
+    'kampung',
+    'taman',
+    'puncak',
+    'pesona',
+    'graha',
+    'wisma',
+    'surya',
+    'fajar',
+    'senja',
+    'khalifa',
+    'madinah',
+  };
+
+  static const Set<String> _protectedShortWords = {
+    'pak',
+    'bu',
+    'ibu',
+    'mas',
+    'mba',
+    'mbak',
+    'bang',
+    'om',
+    'kak',
+    'dek',
+    'haji',
+    'hj',
+    'sri',
+    'budi',
+    'adi',
+    'ani',
+    'eko',
+    'dwi',
+    'tri',
+    'nusa',
+    'sari',
+    'jaya',
+    'maju',
+    'raya',
+    'putra',
+    'putri',
+    'bunda',
+    'sate',
+    'mie',
+    'teh',
+    'es',
+    'kue',
+    'roti',
+    'nasi',
+    'ikan',
+    'soto',
+    'sop',
+    'jus',
+    'jam',
+    'bar',
+    'eat',
+    'box',
+    'hub',
+    'lab',
+    'new',
+    'old',
+    'hot',
+    'ice',
+    'the',
+    'and',
+    'for',
+    'pt',
+    'cv',
+    'ud',
+    'tb',
+  };
+
+  static const Map<String, String> _ocrTokenFixes = {
+    'coffe': 'coffee',
+    'cofee': 'coffee',
+    'cofe': 'coffee',
+    'cofffe': 'coffee',
+    'c0ffee': 'coffee',
+    'c0ffe': 'coffee',
+    'coff3e': 'coffee',
+    'restauran': 'restaurant',
+    'laudry': 'laundry',
+    'laundy': 'laundry',
+    'bakry': 'bakery',
+    'bakeky': 'bakery',
+    'minimarkef': 'minimarket',
+    'supermarkef': 'supermarket',
+    'alfanart': 'alfamart',
+    '1ndomaret': 'indomaret',
+  };
+
+  static String _compactMerchantKey(String input) {
+    return _normalizeOcrKeywordText(input)
+        .replaceAll('3', 'e')
+        .replaceAll('8', 'b')
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+  }
+
+  static String? _matchKnownMerchant(
+    String candidate,
+    List<String> knownMerchants,
+  ) {
+    if (knownMerchants.isEmpty) return null;
+    final repairedCandidate = _repairHeaderBusinessWords(
+      candidate,
+      knownMerchants: knownMerchants,
+    );
+    final candKey = _compactMerchantKey(repairedCandidate);
+    final rawCandKey = _compactMerchantKey(candidate);
+    if (candKey.length < 4 && rawCandKey.length < 4) return null;
+
+    // 1. Exact compact match (mengatasi pemisahan spasi OCR: "Zamz Am Coffee" == "Zamzam Coffee")
+    for (final known in knownMerchants) {
+      final trimmedKnown = known.trim();
+      if (trimmedKnown.isEmpty) continue;
+      final knownKey = _compactMerchantKey(trimmedKnown);
+      if (knownKey.length < 4) continue;
+      if (knownKey == candKey || knownKey == rawCandKey) {
+        return trimmedKnown;
+      }
+    }
+
+    // 2. Conservative fuzzy match hanya untuk nama merchant panjang (>= 6 huruf)
+    String? bestMatch;
+    int bestDistance = 99;
+    for (final known in knownMerchants) {
+      final trimmedKnown = known.trim();
+      if (trimmedKnown.isEmpty) continue;
+      final knownKey = _compactMerchantKey(trimmedKnown);
+      if (knownKey.length < 6 || candKey.length < 6) continue;
+      if (knownKey[0] != candKey[0]) continue;
+
+      final maxDist = (knownKey.length >= 11 && candKey.length >= 11) ? 2 : 1;
+      if ((knownKey.length - candKey.length).abs() > maxDist) continue;
+      if (maxDist == 2 && knownKey[1] != candKey[1]) continue;
+
+      final dist = _levenshteinDistance(candKey, knownKey);
+      if (dist <= maxDist && dist < bestDistance) {
+        bestDistance = dist;
+        bestMatch = trimmedKnown;
+      }
+    }
+    return bestMatch;
+  }
+
+  static String _repairHeaderBusinessWords(
+    String input, {
+    List<String> knownMerchants = const [],
+  }) {
+    final collapsed = input.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return collapsed;
+
+    final knownWords = <String>{..._businessDictionaryWords};
+    for (final m in knownMerchants) {
+      for (final w in m.toLowerCase().split(RegExp(r'[^a-z0-9]+'))) {
+        if (w.length >= 4) {
+          knownWords.add(
+            _normalizeOcrKeywordText(w).replaceAll('3', 'e').replaceAll('8', 'b'),
+          );
+        }
+      }
+    }
+
+    String toOcrLetters(String s) => _normalizeOcrKeywordText(s)
+        .replaceAll('3', 'e')
+        .replaceAll('8', 'b');
+
+    String repairSingleToken(String token) {
+      final clean = token.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+      if (clean.isEmpty) return token;
+      if (_ocrTokenFixes.containsKey(clean)) return _ocrTokenFixes[clean]!;
+      final hasLetters = RegExp(r'[a-z]').hasMatch(clean);
+      final hasDigits = RegExp(r'[0-9]').hasMatch(clean);
+      if (hasLetters && hasDigits) {
+        final norm = toOcrLetters(clean);
+        if (_ocrTokenFixes.containsKey(norm)) return _ocrTokenFixes[norm]!;
+        if (knownWords.contains(norm)) return norm;
+      }
+      return token;
+    }
+
+    final rawTokens = collapsed.split(' ');
+    final mergedTokens = <String>[];
+    final alphaNumRegex = RegExp(r'^[a-zA-Z0-9]+$');
+
+    int i = 0;
+    while (i < rawTokens.length) {
+      if (i + 1 < rawTokens.length &&
+          alphaNumRegex.hasMatch(rawTokens[i]) &&
+          alphaNumRegex.hasMatch(rawTokens[i + 1])) {
+        final c1 = rawTokens[i].toLowerCase();
+        final c2 = rawTokens[i + 1].toLowerCase();
+        final bothHaveLetters =
+            RegExp(r'[a-z]').hasMatch(c1) && RegExp(r'[a-z]').hasMatch(c2);
+        final neitherIsProtected = !knownWords.contains(c1) &&
+            !knownWords.contains(c2) &&
+            !_protectedShortWords.contains(c1) &&
+            !_protectedShortWords.contains(c2);
+
+        if (bothHaveLetters && neitherIsProtected) {
+          final joined = '$c1$c2';
+          final joinedOcr = '${toOcrLetters(c1)}${toOcrLetters(c2)}';
+          if (joined.length >= 5) {
+            if (_ocrTokenFixes.containsKey(joined)) {
+              mergedTokens.add(_ocrTokenFixes[joined]!);
+              i += 2;
+              continue;
+            }
+            if (knownWords.contains(joined)) {
+              mergedTokens.add(joined);
+              i += 2;
+              continue;
+            }
+            if (_ocrTokenFixes.containsKey(joinedOcr)) {
+              mergedTokens.add(_ocrTokenFixes[joinedOcr]!);
+              i += 2;
+              continue;
+            }
+            if (knownWords.contains(joinedOcr)) {
+              mergedTokens.add(joinedOcr);
+              i += 2;
+              continue;
+            }
+          }
+        }
+      }
+      mergedTokens.add(repairSingleToken(rawTokens[i]));
+      i++;
+    }
+
+    return mergedTokens.join(' ');
+  }
+
+  static String _finalizeMerchantName(
+    String raw, {
+    List<String> knownMerchants = const [],
+  }) {
+    final direct = _matchKnownMerchant(raw, knownMerchants);
+    if (direct != null) return direct;
+    final repaired = _repairHeaderBusinessWords(
+      raw,
+      knownMerchants: knownMerchants,
+    );
+    return _matchKnownMerchant(repaired, knownMerchants) ??
+        _cleanMerchantName(repaired);
   }
 
   static String _cleanMerchantName(String input) {

@@ -7,6 +7,7 @@ import '../models/wallet_account.dart';
 import 'bouncy_touch_wrapper.dart';
 import 'bank_logo_badge.dart';
 import 'add_wallet_sheet.dart';
+import 'floating_glass_sheet.dart';
 
 /// Modal Bottom Sheet Tambah Transaksi — Ultra-Luxe VisionOS / FinTech Style
 /// Dilengkapi Breathing Room Lega, Hero Nominal Megah & Ergonomic FinTech Numpad
@@ -43,6 +44,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   String _digits = '';
   final TextEditingController _titleController = TextEditingController();
   String _selectedSource = 'BCA';
+  String? _selectedWalletId;
 
   final List<String> _expenseCategories = [
     'Makanan',
@@ -84,6 +86,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
         : _expenseCategories.first;
 
     if (widget.wallets.isNotEmpty) {
+      _selectedWalletId = widget.wallets.first.id;
       _selectedSource = widget.wallets.first.sourceKey;
     } else {
       _selectedSource = 'BCA';
@@ -123,6 +126,11 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
 
   WalletAccount? get _selectedWallet {
     if (widget.wallets.isEmpty) return null;
+    if (_selectedWalletId != null) {
+      for (final w in widget.wallets) {
+        if (w.id == _selectedWalletId) return w;
+      }
+    }
     return widget.wallets.firstWhere(
       (w) =>
           w.sourceKey.toLowerCase() == _selectedSource.toLowerCase() ||
@@ -225,33 +233,27 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
 
     final Widget formContent = Padding(
       padding: widget.embeddedInMorph
-          ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+          ? const EdgeInsets.fromLTRB(16, 10, 16, 12)
           : const EdgeInsets.fromLTRB(20, 10, 20, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!widget.embeddedInMorph)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragEnd: (details) {
-                if ((details.primaryVelocity ?? 0) > 220) {
-                  HapticFeedback.lightImpact();
-                  Navigator.of(context).maybePop();
-                }
-              },
-              child: Center(
-                child: Container(
-                  width: 44,
-                  height: 5,
-                  margin: const EdgeInsets.only(top: 2, bottom: 12),
-                  decoration: BoxDecoration(
-                    color: secondaryTextColor.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(2.5),
-                  ),
-                ),
-              ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragEnd: widget.embeddedInMorph
+                ? null
+                : (details) {
+                    if ((details.primaryVelocity ?? 0) > 220) {
+                      HapticFeedback.lightImpact();
+                      Navigator.of(context).maybePop();
+                    }
+                  },
+            child: SheetDragHandle(
+              color: textColor.withValues(alpha: widget.isDark ? 0.34 : 0.32),
+              margin: EdgeInsets.only(bottom: widget.embeddedInMorph ? 10 : 12),
             ),
+          ),
 
           // ── 2. HEADER: SEGMENTED SWITCH + CLOSE BUTTON (SAAT INLINE MORPH) ──
           Row(
@@ -274,299 +276,332 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                         : null,
                   ),
                   padding: const EdgeInsets.all(3.5),
-                  child: Row(
+                  child: Stack(
                     children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _selectedType = TransactionType.expense;
-                              _selectedCategory = _expenseCategories.first;
-                            });
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            decoration: BoxDecoration(
-                              color: isExpense
-                                  ? const Color(0xFFFF3B30)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(11),
-                              boxShadow: isExpense
-                                  ? [
-                                      BoxShadow(
-                                        color: const Color(0xFFFF3B30)
-                                            .withValues(alpha: 0.35),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 1.5),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: Center(
-                              child: Text(
-                                "Pengeluaran",
-                                style: TextStyle(
-                                  color: isExpense
-                                      ? Colors.white
-                                      : secondaryTextColor,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                ),
+                      // Apple-style sliding colored pill thumb
+                      Positioned.fill(
+                        child: AnimatedAlign(
+                          duration: const Duration(milliseconds: 400),
+                          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                          alignment: isExpense
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
+                          child: FractionallySizedBox(
+                            widthFactor: 0.5,
+                            heightFactor: 1.0,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 400),
+                              curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                              decoration: BoxDecoration(
+                                color: isExpense
+                                    ? const Color(0xFFFF3B30)
+                                    : const Color(0xFF34C759),
+                                borderRadius: BorderRadius.circular(11),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: (isExpense
+                                            ? const Color(0xFFFF3B30)
+                                            : const Color(0xFF34C759))
+                                        .withValues(alpha: 0.35),
+                                    blurRadius: 6,
+                                    offset: const Offset(0, 1.5),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _selectedType = TransactionType.income;
-                              _selectedCategory = _incomeCategories.first;
-                            });
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            decoration: BoxDecoration(
-                              color: !isExpense
-                                  ? const Color(0xFF34C759)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(11),
-                              boxShadow: !isExpense
-                                  ? [
-                                      BoxShadow(
-                                        color: const Color(0xFF34C759)
-                                            .withValues(alpha: 0.35),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 1.5),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: Center(
-                              child: Text(
-                                "Pemasukan",
-                                style: TextStyle(
-                                  color: !isExpense
-                                      ? Colors.white
-                                      : secondaryTextColor,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
+                      // Foreground segmented labels
+                      Positioned.fill(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (_selectedType == TransactionType.expense) {
+                                    return;
+                                  }
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _selectedType = TransactionType.expense;
+                                    _selectedCategory =
+                                        _expenseCategories.first;
+                                  });
+                                },
+                                child: Center(
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: const Duration(milliseconds: 320),
+                                    curve: Curves.easeOutCubic,
+                                    style: TextStyle(
+                                      color: isExpense
+                                          ? Colors.white
+                                          : secondaryTextColor,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                    child: const Text("Pengeluaran"),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                            Expanded(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (_selectedType == TransactionType.income) {
+                                    return;
+                                  }
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _selectedType = TransactionType.income;
+                                    _selectedCategory = _incomeCategories.first;
+                                  });
+                                },
+                                child: Center(
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: const Duration(milliseconds: 320),
+                                    curve: Curves.easeOutCubic,
+                                    style: TextStyle(
+                                      color: !isExpense
+                                          ? Colors.white
+                                          : secondaryTextColor,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                    child: const Text("Pemasukan"),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-              if (widget.embeddedInMorph) ...[
-                const SizedBox(width: 8),
-                BouncyTouchWrapper(
-                  scaleFactor: 0.86,
-                  onTap: () {
-                    FocusScope.of(context).unfocus();
-                    HapticFeedback.lightImpact();
-                    if (widget.onClose != null) {
-                      widget.onClose!();
-                    } else {
-                      Navigator.of(context).maybePop();
-                    }
-                  },
-                  child: SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: Center(
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: widget.isDark
-                              ? Colors.white.withValues(alpha: 0.14)
-                              : Colors.white.withValues(alpha: 0.32),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white.withValues(
-                              alpha: widget.isDark ? 0.14 : 0.58,
-                            ),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Center(
-                          child: Icon(
-                            CupertinoIcons.xmark,
-                            color: widget.isDark
-                                ? Colors.white.withValues(alpha: 0.80)
-                                : const Color(0xFF475569),
-                            size: 14,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
 
           // ── KONTEN TENGAH BISA SCROLL JIKA LAYAR KECIL, TOMBOL SIMPAN TETAP NEMPEL ──
           Flexible(
             child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
+              physics: const ClampingScrollPhysics(),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // ── 3. HERO NOMINAL BESAR & CENTERED ──
+                  // ── 3. HERO NOMINAL BESAR & CENTERED (TINGGI TETAP AGAR BEBAS KEDIP / LONCAT) ──
                   Padding(
                     padding: EdgeInsets.symmetric(
-                        vertical: widget.embeddedInMorph ? 8 : 16),
+                        vertical: widget.embeddedInMorph ? 2 : 14),
                     child: Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    _formattedDisplay,
-                                    maxLines: 1,
-                                    style: TextStyle(
-                                      color: _digits.isEmpty
-                                          ? textColor.withValues(alpha: 0.32)
-                                          : accentColor,
-                                      fontSize:
-                                          widget.embeddedInMorph ? 40 : 46,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -1.2,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures()
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (_digits.isNotEmpty) ...[
-                                const SizedBox(width: 10),
-                                BouncyTouchWrapper(
-                                  scaleFactor: 0.90,
-                                  onTap: _resetAmount,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 9, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFF3B30)
-                                          .withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: const Text(
-                                      "Reset",
+                          SizedBox(
+                            height: widget.embeddedInMorph ? 46 : 54,
+                            width: double.infinity,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 60),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: AnimatedDefaultTextStyle(
+                                      duration: const Duration(milliseconds: 300),
+                                      curve: Curves.easeOutCubic,
                                       style: TextStyle(
-                                        color: Color(0xFFFF3B30),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
+                                        color: _digits.isEmpty
+                                            ? textColor.withValues(alpha: 0.32)
+                                            : accentColor,
+                                        fontSize:
+                                            widget.embeddedInMorph ? 38 : 46,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -1.2,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures()
+                                        ],
+                                      ),
+                                      child: Text(
+                                        _formattedDisplay,
+                                        maxLines: 1,
                                       ),
                                     ),
                                   ),
                                 ),
+                                if (_digits.isNotEmpty)
+                                  Positioned(
+                                    right: 0,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: _resetAmount,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 9, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFF3B30)
+                                              .withValues(alpha: 0.12),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: const Text(
+                                          "Reset",
+                                          style: TextStyle(
+                                            color: Color(0xFFFF3B30),
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
-                            ],
+                            ),
                           ),
 
-                          // Contextual Saldo Hint / Warning (saat nominal sudah diisi)
-                          if (_selectedWallet != null && _currentAmount > 0) ...[
-                            const SizedBox(height: 6),
-                            () {
-                              final curBal = _selectedWallet!
-                                  .calculateBalance(widget.transactions);
-                              final remBal = isExpense
-                                  ? curBal - _currentAmount
-                                  : curBal + _currentAmount;
-                              final isDeficit = isExpense && remBal < 0;
-
-                              return Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: isDeficit
-                                      ? const Color(0xFFFF3B30)
-                                          .withValues(alpha: 0.12)
-                                      : (isExpense
-                                          ? (widget.isDark
-                                              ? Colors.white
-                                                  .withValues(alpha: 0.06)
-                                              : const Color(0xFFF2F4F7))
-                                          : const Color(0xFF34C759)
-                                              .withValues(alpha: 0.10)),
-                                  borderRadius: BorderRadius.circular(11),
-                                  border: Border.all(
-                                    color: isDeficit
-                                        ? const Color(0xFFFF3B30)
-                                            .withValues(alpha: 0.28)
-                                        : (isExpense
-                                            ? (widget.isDark
-                                                ? Colors.white10
-                                                : Colors.black12)
-                                            : const Color(0xFF34C759)
-                                                .withValues(alpha: 0.22)),
-                                    width: 0.8,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isDeficit
-                                          ? CupertinoIcons
-                                              .exclamationmark_triangle_fill
-                                          : (isExpense
-                                              ? CupertinoIcons.creditcard_fill
-                                              : CupertinoIcons
-                                                  .arrow_down_circle_fill),
-                                      color: isDeficit
-                                          ? const Color(0xFFFF3B30)
-                                          : (isExpense
-                                              ? secondaryTextColor
-                                              : const Color(0xFF34C759)),
-                                      size: 13,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
+                          // Slot Saldo Kontekstual dengan tinggi konstan (0px reflow / bebas kedip saat 0 -> nominal)
+                          if (_selectedWallet != null) ...[
+                            const SizedBox(height: 4),
+                            SizedBox(
+                              height: 24,
+                              child: Center(
+                                child: () {
+                                  if (_currentAmount <= 0) {
+                                    final shortWallet = _selectedWallet!.name
+                                        .split('(')
+                                        .first
+                                        .trim();
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: widget.isDark
+                                            ? Colors.white
+                                                .withValues(alpha: 0.05)
+                                            : (widget.embeddedInMorph
+                                                ? Colors.white
+                                                    .withValues(alpha: 0.32)
+                                                : const Color(0xFFF2F4F7)),
+                                        borderRadius: BorderRadius.circular(11),
+                                        border: Border.all(
+                                          color: widget.isDark
+                                              ? Colors.white10
+                                              : (widget.embeddedInMorph
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.5)
+                                                  : Colors.black12),
+                                          width: 0.8,
+                                        ),
+                                      ),
                                       child: Text(
-                                        isDeficit
-                                            ? "Peringatan: Saldo kurang (minus ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(remBal.abs())})"
-                                            : (isExpense
-                                                ? "Sisa di ${_selectedWallet!.name.split('(').first.trim()}: ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(remBal)}"
-                                                : "Saldo setelah masuk: ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(remBal)}"),
+                                        isExpense
+                                            ? "Masukkan nominal pengeluaran $shortWallet"
+                                            : "Masukkan nominal masuk ke $shortWallet",
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
+                                          color: secondaryTextColor
+                                              .withValues(alpha: 0.78),
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    );
+                                  }
+
+                                  final curBal = _selectedWallet!
+                                      .calculateBalance(
+                                        widget.transactions,
+                                        allWallets: widget.wallets,
+                                      );
+                                  final remBal = isExpense
+                                      ? curBal - _currentAmount
+                                      : curBal + _currentAmount;
+                                  final isDeficit = isExpense && remBal < 0;
+
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: isDeficit
+                                          ? const Color(0xFFFF3B30)
+                                              .withValues(alpha: 0.12)
+                                          : (isExpense
+                                              ? (widget.isDark
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.06)
+                                                  : const Color(0xFFF2F4F7))
+                                              : const Color(0xFF34C759)
+                                                  .withValues(alpha: 0.10)),
+                                      borderRadius: BorderRadius.circular(11),
+                                      border: Border.all(
+                                        color: isDeficit
+                                            ? const Color(0xFFFF3B30)
+                                                .withValues(alpha: 0.28)
+                                            : (isExpense
+                                                ? (widget.isDark
+                                                    ? Colors.white10
+                                                    : Colors.black12)
+                                                : const Color(0xFF34C759)
+                                                    .withValues(alpha: 0.22)),
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          isDeficit
+                                              ? CupertinoIcons
+                                                  .exclamationmark_triangle_fill
+                                              : (isExpense
+                                                  ? CupertinoIcons
+                                                      .creditcard_fill
+                                                  : CupertinoIcons
+                                                      .arrow_down_circle_fill),
                                           color: isDeficit
                                               ? const Color(0xFFFF3B30)
                                               : (isExpense
                                                   ? secondaryTextColor
-                                                  : (widget.isDark
-                                                      ? const Color(0xFF30D158)
-                                                      : const Color(
-                                                          0xFF248A3D))),
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
+                                                  : const Color(0xFF34C759)),
+                                          size: 13,
                                         ),
-                                      ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            isDeficit
+                                                ? "Peringatan: Saldo kurang (minus ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(remBal.abs())})"
+                                                : (isExpense
+                                                    ? "Sisa di ${_selectedWallet!.name.split('(').first.trim()}: ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(remBal)}"
+                                                    : "Saldo setelah masuk: ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(remBal)}"),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: isDeficit
+                                                  ? const Color(0xFFFF3B30)
+                                                  : (isExpense
+                                                      ? secondaryTextColor
+                                                      : (widget.isDark
+                                                          ? const Color(
+                                                              0xFF30D158)
+                                                          : const Color(
+                                                              0xFF248A3D))),
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              );
-                            }(),
+                                  );
+                                }(),
+                              ),
+                            ),
                           ],
                         ],
                       ),
@@ -594,7 +629,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            "Saldo: ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(_selectedWallet!.calculateBalance(widget.transactions))}",
+                            "Saldo: ${NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(_selectedWallet!.calculateBalance(widget.transactions, allWallets: widget.wallets))}",
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.right,
@@ -612,17 +647,27 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
+                  _absorbHorizontalPan(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const ClampingScrollPhysics(),
                     child: Row(
                       children: [
                         if (widget.wallets.isNotEmpty) ...[
                           for (final wallet in widget.wallets) ...[
                             () {
-                              final isSelected = _selectedWallet?.id == wallet.id ||
-                                  _selectedSource.toLowerCase() == wallet.sourceKey.toLowerCase();
-                              final bal = wallet.calculateBalance(widget.transactions);
+                              final isSelected = _selectedWallet?.id == wallet.id;
+                              final bal = wallet.calculateBalance(
+                                widget.transactions,
+                                allWallets: widget.wallets,
+                              );
+                              final baseName = wallet.name.split('(').first.trim();
+                              final hasSameName =
+                                  widget.wallets.where((w) => w.name == wallet.name).length > 1;
+                              final cleanAcc = wallet.maskedAccountNo.replaceAll('•', '').trim();
+                              final displayName = hasSameName && cleanAcc.isNotEmpty
+                                  ? '$baseName · $cleanAcc'
+                                  : baseName;
                               final formattedBal = NumberFormat.compactCurrency(
                                 locale: 'id_ID',
                                 symbol: 'Rp',
@@ -631,16 +676,19 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
 
                               return Padding(
                                 padding: const EdgeInsets.only(right: 8),
-                                child: BouncyTouchWrapper(
-                                  scaleFactor: 0.95,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
                                   onTap: () {
                                     HapticFeedback.selectionClick();
-                                    setState(() => _selectedSource = wallet.sourceKey);
+                                    setState(() {
+                                      _selectedWalletId = wallet.id;
+                                      _selectedSource = wallet.sourceKey;
+                                    });
                                   },
                                   child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 180),
+                                    duration: const Duration(milliseconds: 140),
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 13, vertical: 8),
+                                        horizontal: 13, vertical: 6.5),
                                     decoration: BoxDecoration(
                                       color: isSelected
                                           ? (widget.isDark
@@ -660,7 +708,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                                                 : (widget.embeddedInMorph
                                                     ? Colors.white.withValues(alpha: 0.56)
                                                     : Colors.black12)),
-                                        width: isSelected ? 1.4 : 0.8,
+                                        width: 1.2,
                                       ),
                                     ),
                                     child: Row(
@@ -679,7 +727,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Text(
-                                              wallet.name.split('(').first.trim(),
+                                              displayName,
                                               style: TextStyle(
                                                 color: isSelected
                                                     ? (widget.isDark ? Colors.white : wallet.color)
@@ -716,8 +764,8 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                           ],
                           Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: BouncyTouchWrapper(
-                              scaleFactor: 0.95,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
                               onTap: () {
                                 HapticFeedback.selectionClick();
                                 AddWalletSheet.show(
@@ -798,7 +846,8 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  ),
+                  SizedBox(height: widget.embeddedInMorph ? 8 : 10),
 
                   // ── 5. KATEGORI (HORIZONTAL SCROLL RINGKAS) ──
                   Text(
@@ -811,65 +860,105 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
-                    child: Row(
-                      children: categories.map((cat) {
-                        final isSelected = _selectedCategory == cat;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 7),
-                          child: GestureDetector(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              setState(() {
-                                _selectedCategory = cat;
-                              });
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? const Color(0xFF007AFF)
-                                    : (widget.isDark
-                                        ? Colors.white.withValues(alpha: 0.06)
-                                        : (widget.embeddedInMorph
-                                            ? Colors.white.withValues(alpha: 0.36)
-                                            : const Color(0xFFF2F4F7))),
-                                borderRadius: BorderRadius.circular(13),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? const Color(0xFF007AFF)
-                                      : (widget.isDark
-                                          ? Colors.white10
-                                          : (widget.embeddedInMorph
-                                              ? Colors.white.withValues(alpha: 0.56)
-                                              : Colors.black12)),
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Text(
-                                cat,
-                                style: TextStyle(
-                                  color: isSelected
-                                      ? Colors.white
-                                      : (widget.isDark ? Colors.white70 : Colors.black87),
-                                  fontSize: 12,
-                                  fontWeight:
-                                      isSelected ? FontWeight.w700 : FontWeight.w500,
-                                ),
-                              ),
+                  _absorbHorizontalPan(
+                    child: SizedBox(
+                      height: 32,
+                      child: ClipRect(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 360),
+                        switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                        switchOutCurve: Curves.easeOutCubic,
+                        layoutBuilder: (currentChild, previousChildren) => Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            ...previousChildren,
+                            ?currentChild,
+                          ],
+                        ),
+                        transitionBuilder: (child, animation) {
+                          final bool isIncoming = child.key ==
+                              ValueKey<TransactionType>(_selectedType);
+                          final double slideDx = isIncoming
+                              ? (isExpense ? -0.12 : 0.12)
+                              : (isExpense ? 0.12 : -0.12);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: Offset(slideDx, 0.0),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
                             ),
+                          );
+                        },
+                        child: SingleChildScrollView(
+                          key: ValueKey<TransactionType>(_selectedType),
+                          scrollDirection: Axis.horizontal,
+                          physics: const ClampingScrollPhysics(),
+                          child: Row(
+                            children: categories.map((cat) {
+                              final isSelected = _selectedCategory == cat;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 7),
+                                child: GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _selectedCategory = cat;
+                                    });
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 160),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 6.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? const Color(0xFF007AFF)
+                                          : (widget.isDark
+                                              ? Colors.white.withValues(alpha: 0.06)
+                                              : (widget.embeddedInMorph
+                                                  ? Colors.white.withValues(alpha: 0.36)
+                                                  : const Color(0xFFF2F4F7))),
+                                      borderRadius: BorderRadius.circular(13),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? const Color(0xFF007AFF)
+                                            : (widget.isDark
+                                                ? Colors.white10
+                                                : (widget.embeddedInMorph
+                                                    ? Colors.white.withValues(alpha: 0.56)
+                                                    : Colors.black12)),
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      cat,
+                                      style: TextStyle(
+                                        color: isSelected
+                                            ? Colors.white
+                                            : (widget.isDark
+                                                ? Colors.white70
+                                                : Colors.black87),
+                                        fontSize: 12,
+                                        fontWeight: isSelected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
                           ),
-                        );
-                      }).toList(),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  ),
+                  SizedBox(height: widget.embeddedInMorph ? 8 : 10),
 
                   // ── 6. KETERANGAN / MERCHANT (INLINE COMPACT) ──
                   Container(
@@ -911,7 +1000,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                       ],
                     ),
                   ),
-                  SizedBox(height: widget.embeddedInMorph ? 10 : 16),
+                  SizedBox(height: widget.embeddedInMorph ? 8 : 16),
 
                   // ── 7. BUILT-IN FINTECH NUMPAD (TEBAL & ERGONOMIS >=48dp) ──
                   Container(
@@ -919,11 +1008,11 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                     child: Column(
                       children: [
                         _buildKeyRow(['1', '2', '3'], widget.isDark, textColor),
-                        SizedBox(height: widget.embeddedInMorph ? 5 : 8),
+                        SizedBox(height: widget.embeddedInMorph ? 4 : 8),
                         _buildKeyRow(['4', '5', '6'], widget.isDark, textColor),
-                        SizedBox(height: widget.embeddedInMorph ? 5 : 8),
+                        SizedBox(height: widget.embeddedInMorph ? 4 : 8),
                         _buildKeyRow(['7', '8', '9'], widget.isDark, textColor),
-                        SizedBox(height: widget.embeddedInMorph ? 5 : 8),
+                        SizedBox(height: widget.embeddedInMorph ? 4 : 8),
                         _buildKeyRow(
                             ['000', '0', 'backspace'], widget.isDark, textColor),
                       ],
@@ -933,13 +1022,15 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
               ),
             ),
           ),
-          SizedBox(height: widget.embeddedInMorph ? 10 : 14),
+          SizedBox(height: widget.embeddedInMorph ? 8 : 14),
 
           // ── 8. PRIMARY CTA BUTTON ("SIMPAN TRANSAKSI" SELALU TERLIHAT) ──
           BouncyTouchWrapper(
             scaleFactor: 0.97,
             onTap: _submit,
-            child: Container(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 380),
+              curve: const Cubic(0.22, 1.0, 0.36, 1.0),
               height: widget.embeddedInMorph ? 48 : 54,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -964,15 +1055,21 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                         color: Colors.white, size: 18),
                     const SizedBox(width: 8),
                     Flexible(
-                      child: Text(
-                        isExpense ? "Simpan Pengeluaran" : "Simpan Pemasukan",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 260),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeOutCubic,
+                        child: Text(
+                          isExpense ? "Simpan Pengeluaran" : "Simpan Pemasukan",
+                          key: ValueKey<bool>(isExpense),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
                         ),
                       ),
                     ),
@@ -1048,6 +1145,16 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     );
   }
 
+  Widget _absorbHorizontalPan({required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (_) {},
+      onHorizontalDragUpdate: (_) {},
+      onHorizontalDragEnd: (_) {},
+      child: child,
+    );
+  }
+
   Widget _buildKeyRow(List<String> keys, bool isDark, Color textColor) {
     return Row(
       children: keys.map((key) {
@@ -1064,33 +1171,82 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   Widget _buildKeyItem(String key, bool isDark, Color textColor) {
     final isSpecial = key == '000' || key == 'backspace';
 
-    return BouncyTouchWrapper(
-      scaleFactor: 0.92,
-      onTap: () => _onKeyPress(key),
+    return _KeypadPressTile(
+      keyLabel: key,
+      isDark: isDark,
+      isSpecial: isSpecial,
+      embeddedInMorph: widget.embeddedInMorph,
+      textColor: textColor,
+      onPressed: () => _onKeyPress(key),
+    );
+  }
+}
+
+/// Tombol keypad tanpa efek mentul/pegas (`Transform.scale`) agar ketik cepat selalu kokoh.
+class _KeypadPressTile extends StatefulWidget {
+  final String keyLabel;
+  final bool isDark;
+  final bool isSpecial;
+  final bool embeddedInMorph;
+  final Color textColor;
+  final VoidCallback onPressed;
+
+  const _KeypadPressTile({
+    required this.keyLabel,
+    required this.isDark,
+    required this.isSpecial,
+    required this.embeddedInMorph,
+    required this.textColor,
+    required this.onPressed,
+  });
+
+  @override
+  State<_KeypadPressTile> createState() => _KeypadPressTileState();
+}
+
+class _KeypadPressTileState extends State<_KeypadPressTile> {
+  bool _isPressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColor = widget.isDark
+        ? (widget.isSpecial
+            ? Colors.white.withValues(alpha: 0.05)
+            : Colors.white.withValues(alpha: 0.09))
+        : (widget.embeddedInMorph
+            ? (widget.isSpecial
+                ? Colors.white.withValues(alpha: 0.28)
+                : Colors.white.withValues(alpha: 0.62))
+            : (widget.isSpecial
+                ? Colors.black.withValues(alpha: 0.03)
+                : Colors.white));
+
+    final pressedColor = widget.isDark
+        ? Colors.white.withValues(alpha: 0.18)
+        : (widget.embeddedInMorph
+            ? const Color(0xFF0F172A).withValues(alpha: 0.10)
+            : const Color(0xFF0F172A).withValues(alpha: 0.07));
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _isPressed = true),
+      onTapUp: (_) => setState(() => _isPressed = false),
+      onTapCancel: () => setState(() => _isPressed = false),
+      onTap: widget.onPressed,
       child: Container(
-        height: widget.embeddedInMorph ? 48 : 54, // Standar Touch Target iOS & Bank Keypad
+        height: widget.embeddedInMorph ? 46 : 54,
         decoration: BoxDecoration(
-          color: isDark
-              ? (isSpecial
-                  ? Colors.white.withValues(alpha: 0.05)
-                  : Colors.white.withValues(alpha: 0.09))
-              : (widget.embeddedInMorph
-                  ? (isSpecial
-                      ? Colors.white.withValues(alpha: 0.28)
-                      : Colors.white.withValues(alpha: 0.62))
-                  : (isSpecial
-                      ? Colors.black.withValues(alpha: 0.03)
-                      : Colors.white)),
+          color: _isPressed ? pressedColor : baseColor,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isDark
+            color: widget.isDark
                 ? Colors.white.withValues(alpha: 0.08)
                 : (widget.embeddedInMorph
                     ? Colors.white.withValues(alpha: 0.62)
                     : Colors.black.withValues(alpha: 0.06)),
             width: 0.8,
           ),
-          boxShadow: isDark || isSpecial
+          boxShadow: widget.isDark || widget.isSpecial || _isPressed
               ? null
               : [
                   BoxShadow(
@@ -1101,21 +1257,22 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                 ],
         ),
         child: Center(
-          child: key == 'backspace'
+          child: widget.keyLabel == 'backspace'
               ? Icon(
                   CupertinoIcons.delete_left_fill,
                   size: 21,
-                  color: isDark
+                  color: widget.isDark
                       ? Colors.white.withValues(alpha: 0.85)
                       : const Color(0xFF0F172A).withValues(alpha: 0.85),
                 )
               : Text(
-                  key,
+                  widget.keyLabel,
                   style: TextStyle(
-                    color: textColor,
-                    fontSize: key == '000' ? 16.5 : 21,
-                    fontWeight: key == '000' ? FontWeight.w700 : FontWeight.w600,
-                    letterSpacing: key == '000' ? -0.5 : 0,
+                    color: widget.textColor,
+                    fontSize: widget.keyLabel == '000' ? 16.5 : 21,
+                    fontWeight:
+                        widget.keyLabel == '000' ? FontWeight.w700 : FontWeight.w600,
+                    letterSpacing: widget.keyLabel == '000' ? -0.5 : 0,
                   ),
                 ),
         ),

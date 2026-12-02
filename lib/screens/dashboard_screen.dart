@@ -8,6 +8,7 @@ import '../models/transaction.dart';
 import '../models/wallet_account.dart';
 import '../theme/saku_theme.dart';
 import '../widgets/liquid_card.dart';
+import '../widgets/liquid_top_bar.dart';
 import '../widgets/bouncy_touch_wrapper.dart';
 import '../widgets/transaction_detail_sheet.dart';
 
@@ -84,6 +85,7 @@ class _DashboardView extends StatefulWidget {
 
 class _DashboardViewState extends State<_DashboardView> {
   bool _isInteractingBalanceCard = false;
+  bool _isInteractingTopPill = false;
   final bool _isLoading = false;
   Timer? _loadingTimer;
 
@@ -121,75 +123,39 @@ class _DashboardViewState extends State<_DashboardView> {
     return "Halo, $firstName";
   }
 
-  Widget _buildAutoCatatHeaderPill(Color textColor) {
+  Widget _buildAutoCatatPillContent(Color textColor) {
     final systemGreen = widget.isDark
         ? const Color(0xFF30D158)
         : const Color(0xFF34C759);
 
-    return BouncyTouchWrapper(
-      scaleFactor: 0.94,
-      onTap: () {
-        HapticFeedback.selectionClick();
-        widget.onOpenAutoNotif?.call();
-      },
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            decoration: BoxDecoration(
-              color: widget.isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.white.withValues(alpha: 0.76),
-              borderRadius: BorderRadius.circular(100),
-              border: Border.all(
-                color: widget.isDark
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.white,
-                width: widget.isDark ? 0.8 : 1.1,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: systemGreen,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: systemGreen.withValues(alpha: 0.45),
+                blurRadius: 5,
               ),
-              boxShadow: [
-                if (!widget.isDark)
-                  BoxShadow(
-                    color: const Color(0xFF0F172A).withValues(alpha: 0.05),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 6.5,
-                  height: 6.5,
-                  decoration: BoxDecoration(
-                    color: systemGreen,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: systemGreen.withValues(alpha: 0.45),
-                        blurRadius: 5,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  "Auto-Catat",
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
         ),
-      ),
+        const SizedBox(width: 6),
+        Text(
+          "Auto-Catat",
+          style: TextStyle(
+            color: textColor,
+            fontSize: 13.0,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+          ),
+        ),
+      ],
     );
   }
 
@@ -201,10 +167,12 @@ class _DashboardViewState extends State<_DashboardView> {
         : const Color(0xFF64748B);
 
     final double statusBarHeight = MediaQuery.paddingOf(context).top;
-    final double topIslandPadding = statusBarHeight > 0 ? statusBarHeight + 6 : 8.0;
+    final double topIslandPadding =
+        FloatingHeaderPill.resolveTopPadding(context);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           // ── KONTEN SCROLLABLE DENGAN LIQUID SHIMMER SKELETON (ZERO JANK UNTUK HP KENTANG) ──
@@ -221,52 +189,48 @@ class _DashboardViewState extends State<_DashboardView> {
                 width: MediaQuery.sizeOf(context).width,
                 height: MediaQuery.sizeOf(context).height,
                 child: CustomScrollView(
-                  physics: _isInteractingBalanceCard
+                  physics: (_isInteractingBalanceCard || _isInteractingTopPill)
                       ? const NeverScrollableScrollPhysics()
                       : const BouncingScrollPhysics(),
                   slivers: [
-                    // Top clearance agar konten mulai tepat di bawah status bar & notif bell
+                    // Top clearance agar konten mulai tepat di bawah status bar
                     SliverToBoxAdapter(
                       child: SizedBox(height: topIslandPadding + 6),
                     ),
 
-                    // ── APPLE LARGE TITLE "Beranda" + COMPACT AUTO-CATAT STATUS PILL ──
+                    // ── APPLE LARGE TITLE "Beranda" ──
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _greetingText,
-                                    style: TextStyle(
-                                      color: secondaryTextColor,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                      letterSpacing: -0.2,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    "Beranda",
-                                    style: TextStyle(
-                                      color: textColor,
-                                      fontSize: 34,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -1.0,
-                                    ),
-                                  ),
-                                ],
+                            Padding(
+                              padding: EdgeInsets.only(
+                                right: widget.onOpenAutoNotif != null ? 132 : 0,
+                              ),
+                              child: Text(
+                                _greetingText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: secondaryTextColor,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: -0.2,
+                                ),
                               ),
                             ),
-                            if (widget.onOpenAutoNotif != null) ...[
-                              const SizedBox(width: 12),
-                              _buildAutoCatatHeaderPill(textColor),
-                            ],
+                            const SizedBox(height: 2),
+                            Text(
+                              "Beranda",
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 34,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -1.0,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -440,6 +404,22 @@ class _DashboardViewState extends State<_DashboardView> {
           ),
         ),
 
+        // ── PINNED AUTO-CATAT PILL ALA IOS 26 (TETAP DI LAYAR & MELAR SAAT DITARIK) ──
+        if (widget.onOpenAutoNotif != null)
+          FloatingHeaderPill(
+            alignment: Alignment.centerRight,
+            onInteractionChanged: (interacting) {
+              if (_isInteractingTopPill != interacting) {
+                setState(() => _isInteractingTopPill = interacting);
+              }
+            },
+            onTap: () {
+              HapticFeedback.selectionClick();
+              widget.onOpenAutoNotif?.call();
+            },
+            child: _buildAutoCatatPillContent(textColor),
+          ),
+
       ],
     ),
   );
@@ -558,19 +538,12 @@ class _DashboardViewState extends State<_DashboardView> {
           // 1. Title Placeholder
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _ShimmerBone(width: 96, height: 14, isDark: isDark),
-                    const SizedBox(height: 6),
-                    _ShimmerBone(width: 140, height: 34, isDark: isDark),
-                  ],
-                ),
-                _ShimmerBone(width: 96, height: 30, borderRadius: 100, isDark: isDark),
+                _ShimmerBone(width: 96, height: 14, isDark: isDark),
+                const SizedBox(height: 6),
+                _ShimmerBone(width: 140, height: 34, isDark: isDark),
               ],
             ),
           ),

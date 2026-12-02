@@ -15,8 +15,13 @@ import 'main_tab_screen.dart';
 /// - Background Aurora fluida aktif yang nyata bergerak dan berpendar (VisionOS Aurora Mesh).
 class OnboardingScreen extends StatefulWidget {
   final bool isDark;
+  final bool initialBiometricLocked;
 
-  const OnboardingScreen({super.key, this.isDark = false});
+  const OnboardingScreen({
+    super.key,
+    this.isDark = false,
+    this.initialBiometricLocked = false,
+  });
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -64,7 +69,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 350),
-          pageBuilder: (_, _, _) => MainTabScreen(initialIsDark: _isDark),
+          pageBuilder: (_, _, _) => MainTabScreen(
+            initialIsDark: _isDark,
+            initialBiometricLocked: widget.initialBiometricLocked,
+          ),
           transitionsBuilder: (_, animation, _, child) {
             return FadeTransition(opacity: animation, child: child);
           },

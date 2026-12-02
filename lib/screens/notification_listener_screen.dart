@@ -6,11 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:notification_listener_service/notification_listener_service.dart';
 import '../models/transaction.dart';
-import '../services/notification_parser.dart';
 import '../services/native_notification_service.dart';
-import '../widgets/bouncy_touch_wrapper.dart';
-import '../widgets/ambient_mesh_background.dart';
+import '../services/notification_parser.dart';
+import '../services/preferences_service.dart';
 import '../theme/saku_theme.dart';
+import '../widgets/ambient_mesh_background.dart';
+import '../widgets/bank_logo_badge.dart';
+import '../widgets/bouncy_touch_wrapper.dart';
+import '../widgets/floating_glass_sheet.dart';
+import '../widgets/liquid_top_bar.dart';
 
 class NotificationListenerScreen extends StatefulWidget {
   final Function(TransactionModel) onTransactionDetected;
@@ -27,133 +31,130 @@ class NotificationListenerScreen extends StatefulWidget {
       _NotificationListenerScreenState();
 }
 
-class _NotificationListenerScreenState extends State<NotificationListenerScreen> {
-  bool _isServiceEnabled = false; // Default off, will request permission when turned on
+class _NotificationListenerScreenState extends State<NotificationListenerScreen>
+    with WidgetsBindingObserver {
+  bool _isServiceEnabled = false;
+  bool _isPermissionGranted = false;
   final ValueNotifier<bool> _isInteractingTopBar = ValueNotifier<bool>(false);
   final TextEditingController _customNotifController = TextEditingController();
   final NativeNotificationService _nativeService = NativeNotificationService();
 
-  // Dynamic Floating Glass Toast state
+  // Floating banner status saat deteksi / simulasi
   TransactionModel? _detectedToast;
   String? _toastError;
   Timer? _toastTimer;
 
-  // Preset Notifikasi Nyata Bank & E-Wallet Indonesia dengan Identitas Brand Asli
-  final List<Map<String, dynamic>> _samplePresets = [
+  static const List<({String bankKey, String label})> _supportedChannels = [
+    (bankKey: 'bca', label: 'BCA'),
+    (bankKey: 'mandiri', label: 'Mandiri'),
+    (bankKey: 'bri', label: 'BRI'),
+    (bankKey: 'bni', label: 'BNI'),
+    (bankKey: 'gopay', label: 'GoPay'),
+    (bankKey: 'dana', label: 'DANA'),
+    (bankKey: 'ovo', label: 'OVO'),
+    (bankKey: 'shopeepay', label: 'ShopeePay'),
+  ];
+
+  // Preset simulasi berbasis format notifikasi bank & e-wallet Indonesia nyata
+  static const List<Map<String, dynamic>> _samplePresets = [
     {
-      "source": "BCA Mobile",
-      "title": "Transaksi QRIS Berhasil",
-      "body": "Pembayaran QRIS di KOPI KENANGAN sebesar Rp 28.000 berhasil.",
-      "merchant": "Kopi Kenangan",
-      "amountFormatted": "- Rp 28.000",
-      "tag": "QRIS",
-      "time": "Baru saja",
-      "icon": CupertinoIcons.creditcard_fill,
-      "brandColor": const Color(0xFF005BAC),
-      "isIncome": false,
+      'source': 'BCA Mobile',
+      'bankKey': 'bca',
+      'title': 'Transaksi QRIS Berhasil',
+      'body': 'Pembayaran QRIS di KOPI KENANGAN sebesar Rp 28.000 berhasil.',
+      'merchant': 'Kopi Kenangan',
+      'amountFormatted': '- Rp 28.000',
+      'subtitle': 'BCA Mobile • QRIS',
+      'isIncome': false,
     },
     {
-      "source": "GoPay",
-      "title": "Pembayaran Berhasil",
-      "body": "Kamu telah membayar Rp 18.500 ke GoRide.",
-      "merchant": "GoRide Transport",
-      "amountFormatted": "- Rp 18.500",
-      "tag": "E-Wallet",
-      "time": "15 mnt lalu",
-      "icon": CupertinoIcons.bolt_fill,
-      "brandColor": const Color(0xFF00AED6),
-      "isIncome": false,
+      'source': 'GoPay',
+      'bankKey': 'gopay',
+      'title': 'Pembayaran Berhasil',
+      'body': 'Kamu telah membayar Rp 18.500 ke GoRide.',
+      'merchant': 'GoRide',
+      'amountFormatted': '- Rp 18.500',
+      'subtitle': 'GoPay • Transportasi',
+      'isIncome': false,
     },
     {
-      "source": "Livin by Mandiri",
-      "title": "Transfer Masuk",
-      "body": "Dana Rp 3.500.000 dari PT SOLUSI DIGITAL telah masuk ke rekeningmu.",
-      "merchant": "Transfer PT Solusi Digital",
-      "amountFormatted": "+ Rp 3.500.000",
-      "tag": "Gaji / Transfer",
-      "time": "45 mnt lalu",
-      "icon": CupertinoIcons.arrow_down_left_circle_fill,
-      "brandColor": const Color(0xFFFFB700),
-      "isIncome": true,
+      'source': 'Livin by Mandiri',
+      'bankKey': 'mandiri',
+      'title': 'Transfer Masuk',
+      'body':
+          'Dana Rp 3.500.000 dari PT SOLUSI DIGITAL telah masuk ke rekeningmu.',
+      'merchant': 'Transfer dari PT Solusi Digital',
+      'amountFormatted': '+ Rp 3.500.000',
+      'subtitle': "Livin' Mandiri • Masuk",
+      'isIncome': true,
     },
     {
-      "source": "DANA",
-      "title": "Transaksi Sukses",
-      "body": "Pembayaran sebesar Rp 64.000 di ALFAMART berhasil.",
-      "merchant": "Alfamart Belanja",
-      "amountFormatted": "- Rp 64.000",
-      "tag": "Minimarket",
-      "time": "2 jam lalu",
-      "icon": CupertinoIcons.qrcode_viewfinder,
-      "brandColor": const Color(0xFF118EEA),
-      "isIncome": false,
-    },
-    {
-      "source": "ShopeePay",
-      "title": "SPay Berhasil",
-      "body": "Pembayaran SPay di INDOMARET sebesar Rp 45.000 sukses.",
-      "merchant": "Indomaret Belanja",
-      "amountFormatted": "- Rp 45.000",
-      "tag": "SPay",
-      "time": "Kemarin",
-      "icon": CupertinoIcons.bag_fill,
-      "brandColor": const Color(0xFFEE4D2D),
-      "isIncome": false,
-    },
-    {
-      "source": "BRImo",
-      "title": "QRIS BRImo",
-      "body": "Pembayaran QRIS Rp 120.000 di SPBU PERTAMINA berhasil diproses.",
-      "merchant": "SPBU Pertamina",
-      "amountFormatted": "- Rp 120.000",
-      "tag": "BBM",
-      "time": "Kemarin",
-      "icon": CupertinoIcons.building_2_fill,
-      "brandColor": const Color(0xFF00529C),
-      "isIncome": false,
+      'source': 'BRImo',
+      'bankKey': 'bri',
+      'title': 'QRIS BRImo',
+      'body':
+          'Pembayaran QRIS Rp 120.000 di SPBU PERTAMINA berhasil diproses.',
+      'merchant': 'SPBU Pertamina',
+      'amountFormatted': '- Rp 120.000',
+      'subtitle': 'BRImo • BBM',
+      'isIncome': false,
     },
   ];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _nativeService.setForegroundToastObserver(_onForegroundNotification);
     _checkServiceStatus();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkServiceStatus();
+    }
   }
 
   Future<void> _checkServiceStatus() async {
     try {
       final bool isGranted =
           await NotificationListenerService.isPermissionGranted();
-      final bool isListening = _nativeService.isListening;
+      final bool autoEnabled = await PreferencesService.isAutoNotifEnabled();
+      final bool shouldListen = isGranted && autoEnabled;
 
-      if (isGranted && !isListening) {
+      if (shouldListen && !_nativeService.isListening) {
         await _nativeService.initialize(
-            onTransactionDetected: _onTransactionReceived);
+          onTransactionDetected: widget.onTransactionDetected,
+        );
         _nativeService.startListening();
+      } else if (!shouldListen && _nativeService.isListening) {
+        _nativeService.stopListening();
       }
 
       if (mounted) {
         setState(() {
-          _isServiceEnabled = isGranted || isListening;
+          _isPermissionGranted = isGranted;
+          _isServiceEnabled = shouldListen;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      // Tetap aman di lingkungan tanpa channel Android (iOS / widget test)
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _nativeService.setForegroundToastObserver(null);
     _toastTimer?.cancel();
     _isInteractingTopBar.dispose();
     _customNotifController.dispose();
-    // PERBAIKAN PENTING: Jangan matikan service listener di sini.
-    // Service background harus tetap aktif mendengarkan notifikasi m-banking
-    // saat user keluar dari layar ini atau saat HP terkunci.
     super.dispose();
   }
 
-  void _onTransactionReceived(TransactionModel tx) {
+  void _onForegroundNotification(TransactionModel tx) {
     if (mounted) {
-      widget.onTransactionDetected(tx);
       _triggerSuccessToast(tx);
     }
   }
@@ -161,32 +162,46 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
   Future<void> _toggleNativeService(bool enable) async {
     HapticFeedback.selectionClick();
     if (enable) {
-      final isGranted = await _nativeService.initialize(onTransactionDetected: _onTransactionReceived);
+      bool isGranted = false;
+      try {
+        isGranted = await _nativeService.initialize(
+          onTransactionDetected: widget.onTransactionDetected,
+        );
+      } catch (_) {}
+
       if (isGranted) {
+        await PreferencesService.setAutoNotifEnabled(true);
         _nativeService.startListening();
+        if (!mounted) return;
         setState(() {
+          _isPermissionGranted = true;
           _isServiceEnabled = true;
         });
-        _triggerSuccessToast(TransactionModel(
+        _triggerSuccessToast(
+          TransactionModel(
             id: 'system',
-            title: 'Sistem Terhubung',
+            title: 'Auto-Catat Aktif',
             amount: 0,
             type: TransactionType.income,
             category: 'System',
             date: DateTime.now(),
-            source: 'Saku',
-            note: 'Mendengarkan notifikasi secara native...'));
+            source: 'SakuAman',
+            note: 'Memantau notifikasi m-Banking & e-Wallet',
+          ),
+        );
       } else {
-        _triggerErrorToast("Izin Notification Access ditolak.");
+        if (!mounted) return;
+        _triggerErrorToast('Izin Akses Notifikasi belum aktif.');
         setState(() {
+          _isPermissionGranted = false;
           _isServiceEnabled = false;
         });
       }
     } else {
+      await PreferencesService.setAutoNotifEnabled(false);
       _nativeService.stopListening();
-      setState(() {
-        _isServiceEnabled = false;
-      });
+      if (!mounted) return;
+      setState(() => _isServiceEnabled = false);
     }
   }
 
@@ -197,11 +212,9 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
       _detectedToast = tx;
       _toastError = null;
     });
-    _toastTimer = Timer(const Duration(milliseconds: 3200), () {
+    _toastTimer = Timer(const Duration(milliseconds: 3000), () {
       if (mounted) {
-        setState(() {
-          _detectedToast = null;
-        });
+        setState(() => _detectedToast = null);
       }
     });
   }
@@ -213,72 +226,300 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
       _toastError = message;
       _detectedToast = null;
     });
-    _toastTimer = Timer(const Duration(milliseconds: 3200), () {
+    _toastTimer = Timer(const Duration(milliseconds: 3000), () {
       if (mounted) {
-        setState(() {
-          _toastError = null;
-        });
+        setState(() => _toastError = null);
       }
     });
   }
 
   void _testPreset(Map<String, dynamic> preset) {
-    if (!_isServiceEnabled) {
-      _triggerErrorToast("Aktifkan Listener terlebih dahulu untuk membaca notifikasi.");
-      return;
-    }
-
-    final result = NotificationParserEngine.parseNotification(
-      appOrSender: preset["source"] as String,
-      title: preset["title"] as String,
-      body: preset["body"] as String,
-    );
-
-    if (result != null) {
-      final tx = result.toTransaction();
-      widget.onTransactionDetected(tx);
-      _triggerSuccessToast(tx);
-    }
-  }
-
-  void _testCustomInput() {
-    final text = _customNotifController.text.trim();
-    if (text.isEmpty) {
-      _triggerErrorToast("Teks notifikasi masih kosong.");
-      return;
-    }
-
-    if (!_isServiceEnabled) {
-      _triggerErrorToast("Aktifkan Listener terlebih dahulu.");
-      return;
-    }
-
-    final result = NotificationParserEngine.parseNotification(
-      appOrSender: "Manual Simulator",
-      title: "Notifikasi Uji Coba",
-      body: text,
-    );
-
-    if (result != null) {
-      final tx = result.toTransaction();
-      widget.onTransactionDetected(tx);
-      _customNotifController.clear();
-      _triggerSuccessToast(tx);
-    } else {
-      _triggerErrorToast("Format tidak terbaca! Pastikan ada nominal (e.g. 'Rp 50.000') dan merchant.");
-    }
-  }
-
-  Future<void> _pasteFromClipboard() async {
     HapticFeedback.selectionClick();
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    if (data != null && data.text != null && data.text!.isNotEmpty) {
-      setState(() {
-        _customNotifController.text = data.text!;
-      });
-    } else {
-      _triggerErrorToast("Papan klip (clipboard) Anda kosong.");
+    if (!_isServiceEnabled) {
+      _triggerErrorToast('Aktifkan Listener Notifikasi terlebih dahulu.');
+      return;
     }
+
+    final result = NotificationParserEngine.parseNotification(
+      appOrSender: preset['source'] as String,
+      title: preset['title'] as String,
+      body: preset['body'] as String,
+    );
+
+    if (result != null) {
+      final tx = result.toTransaction();
+      widget.onTransactionDetected(tx);
+      _triggerSuccessToast(tx);
+    }
+  }
+
+  void _openCustomNotifSheet(BuildContext context) {
+    final bool isDark = widget.isDark;
+    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final secondaryTextColor =
+        isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+    final activeBlue =
+        isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
+
+    String? inlineError;
+
+    FloatingGlassSheet.show<void>(
+      context,
+      isDark: isDark,
+      barrierLabel: 'Tutup Uji Teks Kustom',
+      maxHeightFraction: 0.72,
+      builder: (sheetCtx, closeSheet) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            Future<void> pasteClipboard() async {
+              HapticFeedback.selectionClick();
+              final data = await Clipboard.getData(Clipboard.kTextPlain);
+              final clip = data?.text?.trim() ?? '';
+              if (clip.isNotEmpty) {
+                _customNotifController.text = clip;
+                setSheetState(() => inlineError = null);
+              } else {
+                setSheetState(() => inlineError = 'Clipboard masih kosong.');
+              }
+            }
+
+            void submitCustom() {
+              HapticFeedback.selectionClick();
+              final rawText = _customNotifController.text.trim();
+              if (rawText.isEmpty) {
+                setSheetState(
+                  () => inlineError = 'Tempel atau ketik isi notifikasi dulu.',
+                );
+                return;
+              }
+              if (!_isServiceEnabled) {
+                setSheetState(
+                  () => inlineError =
+                      'Aktifkan Listener Notifikasi terlebih dahulu.',
+                );
+                return;
+              }
+
+              final result = NotificationParserEngine.parseNotification(
+                appOrSender: 'Manual Simulator',
+                title: 'Notifikasi Uji Coba',
+                body: rawText,
+              );
+
+              if (result != null) {
+                final tx = result.toTransaction();
+                _customNotifController.clear();
+                closeSheet();
+                widget.onTransactionDetected(tx);
+                _triggerSuccessToast(tx);
+              } else {
+                HapticFeedback.heavyImpact();
+                setSheetState(
+                  () => inlineError =
+                      'Format belum dikenali. Pastikan ada nominal (mis. Rp 50.000) dan merchant.',
+                );
+              }
+            }
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4.5,
+                      decoration: BoxDecoration(
+                        color: secondaryTextColor.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Uji Teks Notifikasi',
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: pasteClipboard,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: activeBlue.withValues(
+                              alpha: isDark ? 0.18 : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                CupertinoIcons.doc_on_clipboard,
+                                color: activeBlue,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Tempel',
+                                style: TextStyle(
+                                  color: activeBlue,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const SizedBox(height: 12),
+                  CupertinoTextField(
+                    controller: _customNotifController,
+                    autofocus: false,
+                    placeholder:
+                        'Contoh: Pembayaran QRIS Rp 45.000 di Indomaret berhasil.',
+                    placeholderStyle: TextStyle(
+                      color: secondaryTextColor.withValues(alpha: 0.55),
+                      fontSize: 13.5,
+                    ),
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 14,
+                      height: 1.35,
+                    ),
+                    maxLines: 3,
+                    padding: const EdgeInsets.all(14),
+                    onChanged: (_) {
+                      if (inlineError != null) {
+                        setSheetState(() => inlineError = null);
+                      }
+                    },
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.black.withValues(alpha: 0.34)
+                          : const Color(0xFF767680).withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: inlineError != null
+                            ? SakuTheme.crimsonRed.withValues(alpha: 0.6)
+                            : (isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.black.withValues(alpha: 0.06)),
+                        width: 0.9,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 160),
+                    child: Align(
+                      key: ValueKey<String>(inlineError ?? 'hint'),
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        inlineError ??
+                            'Tempel notifikasi berisi nominal Rupiah dan nama merchant.',
+                        maxLines: 2,
+                        style: TextStyle(
+                          color: inlineError != null
+                              ? SakuTheme.crimsonRed
+                              : secondaryTextColor,
+                          fontSize: 12,
+                          fontWeight: inlineError != null
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: BouncyTouchWrapper(
+                          scaleFactor: 0.96,
+                          onTap: () => closeSheet(),
+                          child: Container(
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'Batal',
+                                style: TextStyle(
+                                  color: textColor,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: BouncyTouchWrapper(
+                          scaleFactor: 0.96,
+                          onTap: submitCustom,
+                          child: Container(
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: activeBlue,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: activeBlue.withValues(alpha: 0.28),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: const Center(
+                              child: Text(
+                                'Simulasikan Catat',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -290,36 +531,8 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
 
     final double statusBarHeight = MediaQuery.paddingOf(context).top;
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
-    final double topIslandPadding = statusBarHeight > 0 ? statusBarHeight + 6 : 8.0;
-
-    // Selaras dengan kapsul kaca cair Saku v2 (Light Mode Only)
-    final LiquidGlassStyle pillGlassStyle =
-        LiquidGlassTabBar.defaultStyle.copyWith(
-      shape: const LiquidGlassShape.continuousRoundedRectangle(
-        cornerRadius: 19,
-        clipQuality: LiquidGlassClipQuality.exact,
-      ),
-    );
-
-    const jellyTouch = LiquidGlassTouch(
-      flex: LiquidGlassFlex(
-        stretch: 9,
-        squeeze: 0.35,
-        lean: 0.22,
-        grip: 0.55,
-        compressInward: true,
-        holdScale: 0.02,
-        tapScale: 0.018,
-        maxPull: 22,
-        advanced: LiquidGlassFlexAdvanced(
-          childFollow: 0.45,
-          refractionBoost: 0.12,
-          stiffness: 320,
-          damping: 22,
-          releaseDamping: 18,
-        ),
-      ),
-    );
+    final double topIslandPadding =
+        FloatingHeaderPill.resolveTopPadding(context);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -327,7 +540,8 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
         statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
         statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
         systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        systemNavigationBarIconBrightness:
+            isDark ? Brightness.light : Brightness.dark,
         systemNavigationBarContrastEnforced: false,
         systemNavigationBarDividerColor: Colors.transparent,
       ),
@@ -335,513 +549,546 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
         data: SakuTheme.getTheme(isDark: isDark),
         child: AmbientMeshBackground(
           isDark: isDark,
-          child: Stack(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            resizeToAvoidBottomInset: false,
+            body: Stack(
             fit: StackFit.expand,
             children: [
-          // ── KONTEN SCROLLABLE DI BAWAH KACA (FLOWS UNDERNEATH PINNED TOP BAR) ──
-          ValueListenableBuilder<bool>(
-            valueListenable: _isInteractingTopBar,
-            builder: (context, isInteracting, _) => CustomScrollView(
-              physics: isInteracting
-                  ? const NeverScrollableScrollPhysics()
-                  : const BouncingScrollPhysics(),
-            slivers: [
-              // Spacer di bawah floating islands
-              SliverToBoxAdapter(
-                child: SizedBox(height: topIslandPadding + 46),
-              ),
-
-              // ── 1. LARGE TITLE "Auto-Catat Notif HP" & SUBTITLE ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        "Auto-Catat Notif HP",
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 32,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.8,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        "Deteksi Otomatis Transaksi Bank & E-Wallet",
-                        style: TextStyle(
-                          color: secondaryTextColor,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // ── 2. HERO LIVE STATUS & LISTENER RADAR CARD ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: _buildHeroListenerCard(isDark, textColor, secondaryTextColor),
-                ),
-              ),
-
-              // ── 3. SUPPORTED CHANNELS RIBBON (APPLE UPPERCASE SECTION) ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        "SALURAN TERHUBUNG",
-                        style: TextStyle(
-                          color: secondaryTextColor,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      Text(
-                        "6 Aktif",
-                        style: TextStyle(
-                          color: secondaryTextColor,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 38,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    physics: const BouncingScrollPhysics(),
-                    children: [
-                      _buildBankChip("BCA Mobile", const Color(0xFF005BAC), isDark),
-                      _buildBankChip("Livin Mandiri", const Color(0xFFFFB700), isDark),
-                      _buildBankChip("GoPay", const Color(0xFF00AED6), isDark),
-                      _buildBankChip("DANA", const Color(0xFF118EEA), isDark),
-                      _buildBankChip("ShopeePay", const Color(0xFFEE4D2D), isDark),
-                      _buildBankChip("BRImo", const Color(0xFF00529C), isDark),
-                    ],
-                  ),
-                ),
-              ),
-
-              // ── 4. SIMULATOR PRESET LIST (APPLE INSET GROUPED) ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
-                  child: Text(
-                    "SIMULASI NOTIFIKASI",
-                    style: TextStyle(
-                      color: secondaryTextColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
+              // ── KONTEN SCROLLABLE APPLE INSET GROUPED ──
+              ValueListenableBuilder<bool>(
+                valueListenable: _isInteractingTopBar,
+                builder: (context, isInteracting, _) => CustomScrollView(
+                  physics: isInteracting
+                      ? const NeverScrollableScrollPhysics()
+                      : const BouncingScrollPhysics(),
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: SizedBox(height: topIslandPadding + 46),
                     ),
-                  ),
-                ),
-              ),
 
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  child: _buildGroupedPresetsCard(isDark, textColor, secondaryTextColor),
-                ),
-              ),
-
-              // ── 5. MANUAL NOTIFICATION TESTER (APPLE INSET GROUPED) ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
-                  child: Text(
-                    "UJI TEKS KUSTOM",
-                    style: TextStyle(
-                      color: secondaryTextColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ),
-              ),
-
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  child: _buildCustomTesterCard(isDark, textColor, secondaryTextColor),
-                ),
-              ),
-
-              // ── 6. 100% ON-DEVICE PRIVACY GUARANTEE FOOTER ──
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 18, 16, 40 + bottomInset),
-                  child: _buildPrivacyCard(isDark, textColor, secondaryTextColor),
-                ),
-              ),
-            ],
-            ),
-          ),
-
-          // ── FLOATING TOP STATUS VIGNETTE (SECUKUP AREA STATUS BAR & BACK PILL) ──
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: (statusBarHeight > 0 ? statusBarHeight : 44) + 50,
-            child: IgnorePointer(
-              child: LiquidGlassScrollEdge(
-                edge: LiquidGlassEdge.top,
-                style: LiquidGlassScrollEdgeStyle.soft,
-                blur: 8.5,
-                blurCurve: Curves.easeInQuart,
-                curve: Curves.easeOutCubic,
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.42)
-                    : const Color(0xFFF6F8FC).withValues(alpha: 0.65),
-              ),
-            ),
-          ),
-
-          // ── PINNED TOP BACK PILL (< Kembali ALA IOS 26 TANPA PILL DUPLIKAT) ──
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (_) {
-                if (!_isInteractingTopBar.value) {
-                  _isInteractingTopBar.value = true;
-                }
-              },
-              onPointerUp: (_) {
-                if (_isInteractingTopBar.value) {
-                  _isInteractingTopBar.value = false;
-                }
-              },
-              onPointerCancel: (_) {
-                if (_isInteractingTopBar.value) {
-                  _isInteractingTopBar.value = false;
-                }
-              },
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(16, topIslandPadding, 16, 6),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SizedBox(
-                    width: 108,
-                    height: 38,
-                    child: LiquidGlassLens(
-                      style: pillGlassStyle,
-                      touch: jellyTouch,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          Navigator.of(context).pop();
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  CupertinoIcons.chevron_left,
-                                  color: isDark
-                                      ? const Color(0xFF0A84FF)
-                                      : const Color(0xFF007AFF),
-                                  size: 16,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  "Kembali",
-                                  style: TextStyle(
-                                    color: textColor,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ],
+                    // ── 1. APPLE LARGE TITLE ──
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Auto-Catat',
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 34,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -1.0,
+                              ),
                             ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Deteksi transaksi otomatis dari notifikasi m-Banking dan e-Wallet.',
+                              style: TextStyle(
+                                color: secondaryTextColor,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w400,
+                                letterSpacing: -0.1,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // ── 2. KONTROL UTAMA + SYSTEM PERMISSION (IOS INSET GROUP) ──
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildListenerControlGroup(
+                          isDark,
+                          textColor,
+                          secondaryTextColor,
+                        ),
+                      ),
+                    ),
+
+                    // Footer tenang khas iOS Settings (menggantikan badge marketing & box privasi ganda)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                        child: Text(
+                          'Pembacaan notifikasi berjalan 100% lokal di perangkat tanpa akses login bank atau pengiriman data keluar.',
+                          style: TextStyle(
+                            color: secondaryTextColor,
+                            fontSize: 12,
+                            height: 1.38,
                           ),
                         ),
                       ),
                     ),
+
+                    // ── 3. BANK & E-WALLET DIDUKUNG (GRID VEKTOR BERSIH TANPA CLIP) ──
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                        child: Text(
+                          'DIDUKUNG OTOMATIS',
+                          style: TextStyle(
+                            color: secondaryTextColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildSupportedChannelsGroup(
+                          isDark,
+                          textColor,
+                        ),
+                      ),
+                    ),
+
+                    // ── 4. SIMULASI NOTIFIKASI & TESTER KUSTOM ──
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                        child: Text(
+                          'SIMULASI NOTIFIKASI',
+                          style: TextStyle(
+                            color: secondaryTextColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildSimulationGroup(
+                          context,
+                          isDark,
+                          textColor,
+                          secondaryTextColor,
+                        ),
+                      ),
+                    ),
+
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(20, 8, 20, 38 + bottomInset),
+                        child: Text(
+                          'Ketuk salah satu contoh di atas untuk mencoba auto-catat langsung ke Beranda dan Riwayat.',
+                          style: TextStyle(
+                            color: secondaryTextColor,
+                            fontSize: 12,
+                            height: 1.38,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ── FLOATING TOP VIGNETTE ──
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: (statusBarHeight > 0 ? statusBarHeight : 44) + 50,
+                child: IgnorePointer(
+                  child: LiquidGlassScrollEdge(
+                    edge: LiquidGlassEdge.top,
+                    style: LiquidGlassScrollEdgeStyle.soft,
+                    blur: 8.5,
+                    blurCurve: Curves.easeInQuart,
+                    curve: Curves.easeOutCubic,
+                    color: isDark
+                        ? Colors.black.withValues(alpha: 0.42)
+                        : const Color(0xFFF6F8FC).withValues(alpha: 0.65),
                   ),
                 ),
               ),
-            ),
-          ),
 
-          // ── FLOATING LIQUID GLASS DYNAMIC ISLAND TOAST (INTERACTIVE INSTANT FEEDBACK) ──
-          if (_detectedToast != null || _toastError != null)
-            Positioned(
-              top: topIslandPadding + 46,
-              left: 20,
-              right: 20,
-              child: _buildDynamicToast(isDark, textColor),
-            ),
+              // ── PINNED BACK PILL ALA IOS 26 ──
+              FloatingHeaderPill(
+                alignment: Alignment.centerLeft,
+                onInteractionChanged: (interacting) {
+                  if (_isInteractingTopBar.value != interacting) {
+                    _isInteractingTopBar.value = interacting;
+                  }
+                },
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.of(context).pop();
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.chevron_left,
+                      color: isDark
+                          ? const Color(0xFF0A84FF)
+                          : const Color(0xFF007AFF),
+                      size: 16,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Kembali',
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ── FLOATING STATUS TOAST ──
+              if (_detectedToast != null || _toastError != null)
+                Positioned(
+                  top: topIslandPadding + 46,
+                  left: 20,
+                  right: 20,
+                  child: _buildDynamicToast(isDark, textColor),
+                ),
             ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  // ── WIDGET: HERO LISTENER RADAR CARD ──
-  Widget _buildHeroListenerCard(
-      bool isDark, Color textColor, Color secondaryTextColor) {
+  Widget _buildInsetDivider(bool isDark, {double leftInset = 64}) {
+    return Padding(
+      padding: EdgeInsets.only(left: leftInset, right: 16),
+      child: Divider(
+        height: 1,
+        thickness: 0.5,
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : const Color(0xFF3C3C43).withValues(alpha: 0.12),
+      ),
+    );
+  }
+
+  // ── GROUP 1: KONTROL LISTENER & IZIN SISTEM ──
+  Widget _buildListenerControlGroup(
+    bool isDark,
+    Color textColor,
+    Color secondaryTextColor,
+  ) {
     final activeGreen =
         isDark ? const Color(0xFF30D158) : const Color(0xFF34C759);
+    final activeBlue =
+        isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
 
     return Container(
       decoration: SakuTheme.groupedCardDecoration(
         isDark: isDark,
-        borderRadius: 24,
+        borderRadius: 22,
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    // Glowing Radar Beacon Avatar
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: (_isServiceEnabled
-                                ? activeGreen
-                                : const Color(0xFF8E8E93))
-                            .withValues(alpha: isDark ? 0.16 : 0.12),
-                        border: Border.all(
-                          color: (_isServiceEnabled
-                                  ? activeGreen
-                                  : const Color(0xFF8E8E93))
-                              .withValues(alpha: isDark ? 0.28 : 0.30),
-                          width: 0.9,
-                        ),
-                      ),
-                      child: Center(
-                        child: Icon(
-                          _isServiceEnabled
-                              ? CupertinoIcons.bell_fill
-                              : CupertinoIcons.bell_slash_fill,
-                          color: _isServiceEnabled
-                              ? activeGreen
-                              : const Color(0xFF8E8E93),
-                          size: 22,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 13),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            "Listener Notifikasi",
-                            style: TextStyle(
-                              color: textColor,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.3,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2.5),
-                          Text(
-                            _isServiceEnabled
-                                ? "Memantau m-Banking & E-Wallet"
-                                : "Aktifkan untuk deteksi otomatis",
-                            style: TextStyle(
-                              color: _isServiceEnabled
-                                  ? activeGreen
-                                  : secondaryTextColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.1,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    CupertinoSwitch(
-                      value: _isServiceEnabled,
-                      activeTrackColor: activeGreen,
-                      onChanged: (val) => _toggleNativeService(val),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Divider(
-                  height: 1,
-                  thickness: 0.5,
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : const Color(0xFF3C3C43).withValues(alpha: 0.12),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _buildMiniBadge(
-                      icon: CupertinoIcons.sparkles,
-                      label: "On-Device AI",
-                      color: secondaryTextColor,
-                      textColor: textColor,
-                    ),
-                    _buildMiniBadge(
-                      icon: CupertinoIcons.lock_shield_fill,
-                      label: "100% Privat",
-                      color: secondaryTextColor,
-                      textColor: textColor,
-                    ),
-                    _buildMiniBadge(
-                      icon: CupertinoIcons.checkmark_seal_fill,
-                      label: "Bebas Biaya",
-                      color: secondaryTextColor,
-                      textColor: textColor,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMiniBadge({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required Color textColor,
-  }) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, color: color, size: 13.5),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: TextStyle(
-            color: textColor.withValues(alpha: 0.80),
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ── WIDGET: BANK CHIP RIBBON ──
-  Widget _buildBankChip(String name, Color brandColor, bool isDark) {
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: isDark
-            ? SakuTheme.darkCard.withValues(alpha: 0.88)
-            : Colors.white.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.065)
-              : Colors.black.withValues(alpha: 0.05),
-          width: 0.75,
-        ),
-        boxShadow: [
-          if (!isDark)
-            BoxShadow(
-              color: const Color(0xFF0F172A).withValues(alpha: 0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: brandColor,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 7),
-          Text(
-            name,
-            style: TextStyle(
-              color: isDark ? Colors.white : const Color(0xFF0F172A),
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.1,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── WIDGET: GROUPED INSET PRESETS CONTAINER ──
-  Widget _buildGroupedPresetsCard(
-      bool isDark, Color textColor, Color secondaryTextColor) {
-    return Container(
-      decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Column(
-            children: [
-              for (int i = 0; i < _samplePresets.length; i++) ...[
-                _buildPresetItem(
-                  _samplePresets[i],
-                  isDark,
-                  textColor,
-                  secondaryTextColor,
-                ),
-                if (i < _samplePresets.length - 1)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 70, right: 16),
-                    child: Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.06)
-                          : const Color(0xFF3C3C43).withValues(alpha: 0.12),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: _isServiceEnabled
+                          ? activeGreen
+                          : (isDark
+                              ? const Color(0xFF2C2C2E)
+                              : const Color(0xFFE5E5EA)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Center(
+                      child: Icon(
+                        _isServiceEnabled
+                            ? CupertinoIcons.bell_fill
+                            : CupertinoIcons.bell_slash_fill,
+                        color: _isServiceEnabled
+                            ? Colors.white
+                            : secondaryTextColor,
+                        size: 18,
+                      ),
                     ),
                   ),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Listener Notifikasi',
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _isServiceEnabled
+                              ? 'Aktif senyap memantau notifikasi masuk'
+                              : (_isPermissionGranted
+                                  ? 'Dijeda sementara'
+                                  : 'Nonaktif'),
+                          style: TextStyle(
+                            color: _isServiceEnabled
+                                ? activeGreen
+                                : secondaryTextColor,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  CupertinoSwitch(
+                    value: _isServiceEnabled,
+                    activeTrackColor: activeGreen,
+                    onChanged: _toggleNativeService,
+                  ),
+                ],
+              ),
+            ),
+            if (!_isPermissionGranted) ...[
+              _buildInsetDivider(isDark, leftInset: 62),
+              BouncyTouchWrapper(
+                scaleFactor: 0.98,
+                onTap: () => _toggleNativeService(true),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: activeBlue.withValues(
+                              alpha: isDark ? 0.18 : 0.12,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Center(
+                            child: Icon(
+                              CupertinoIcons.shield_lefthalf_fill,
+                              color: activeBlue,
+                              size: 17,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Izin Akses Notifikasi',
+                            style: TextStyle(
+                              color: textColor,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'Atur',
+                          style: TextStyle(
+                            color: activeBlue,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          CupertinoIcons.chevron_forward,
+                          color: secondaryTextColor.withValues(alpha: 0.45),
+                          size: 14,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ],
-          ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── GROUP 2: BANK & E-WALLET DIDUKUNG (4x2 AUTHENTIC BRAND GRID) ──
+  Widget _buildSupportedChannelsGroup(bool isDark, Color textColor) {
+    Widget buildRow(List<({String bankKey, String label})> items) {
+      return Row(
+        children: [
+          for (final item in items)
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  BankLogoBadge(
+                    bankKey: item.bankKey,
+                    name: item.label,
+                    size: 38,
+                    borderRadius: 11,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: textColor.withValues(alpha: 0.85),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: -0.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      decoration: SakuTheme.groupedCardDecoration(
+        isDark: isDark,
+        borderRadius: 22,
+      ),
+      child: Column(
+        children: [
+          buildRow(_supportedChannels.sublist(0, 4)),
+          const SizedBox(height: 14),
+          buildRow(_supportedChannels.sublist(4, 8)),
+        ],
+      ),
+    );
+  }
+
+  // ── GROUP 3: SIMULASI NOTIFIKASI & TESTER KUSTOM ──
+  Widget _buildSimulationGroup(
+    BuildContext context,
+    bool isDark,
+    Color textColor,
+    Color secondaryTextColor,
+  ) {
+    final activeBlue =
+        isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
+
+    return Container(
+      decoration: SakuTheme.groupedCardDecoration(
+        isDark: isDark,
+        borderRadius: 22,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: Column(
+          children: [
+            for (int i = 0; i < _samplePresets.length; i++) ...[
+              _buildPresetItem(
+                _samplePresets[i],
+                isDark,
+                textColor,
+                secondaryTextColor,
+              ),
+              _buildInsetDivider(isDark, leftInset: 64),
+            ],
+            BouncyTouchWrapper(
+              scaleFactor: 0.98,
+              onTap: () => _openCustomNotifSheet(context),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 54),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: activeBlue.withValues(
+                            alpha: isDark ? 0.18 : 0.10,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            CupertinoIcons.text_bubble_fill,
+                            color: activeBlue,
+                            size: 17,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Uji Teks Kustom...',
+                              style: TextStyle(
+                                color: activeBlue,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Tempel notifikasi bank atau e-wallet lainnya',
+                              style: TextStyle(
+                                color: secondaryTextColor,
+                                fontSize: 12,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        CupertinoIcons.chevron_forward,
+                        color: secondaryTextColor.withValues(alpha: 0.45),
+                        size: 14,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -853,305 +1100,96 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
     Color textColor,
     Color secondaryTextColor,
   ) {
-    final brandColor = preset["brandColor"] as Color;
-    final icon = preset["icon"] as IconData;
-    final merchant = preset["merchant"] as String;
-    final source = preset["source"] as String;
-    final amountFormatted = preset["amountFormatted"] as String;
-    final tag = preset["tag"] as String;
-    final isIncome = preset["isIncome"] as bool;
+    final bankKey = preset['bankKey'] as String;
+    final source = preset['source'] as String;
+    final merchant = preset['merchant'] as String;
+    final subtitle = preset['subtitle'] as String;
+    final amountFormatted = preset['amountFormatted'] as String;
+    final isIncome = preset['isIncome'] as bool;
     final incomeColor =
         isDark ? const Color(0xFF30D158) : const Color(0xFF34C759);
 
     return BouncyTouchWrapper(
       scaleFactor: 0.98,
       onTap: () => _testPreset(preset),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            // Apple Frosted Tinted Squircle Brand Icon
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: brandColor.withValues(alpha: isDark ? 0.15 : 0.10),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(
-                  color: brandColor.withValues(alpha: isDark ? 0.25 : 0.16),
-                  width: 0.75,
-                ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 58),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(
+            children: [
+              BankLogoBadge(
+                bankKey: bankKey,
+                name: source,
+                size: 36,
+                borderRadius: 10,
               ),
-              child: Center(
-                child: Icon(icon, color: brandColor, size: 19),
-              ),
-            ),
-            const SizedBox(width: 12),
-            // Merchant & Source Details (1 baris bersih, zero ragged wrap)
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    merchant,
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2.5),
-                  Text(
-                    "$source • $tag • ${preset['time']}",
-                    style: TextStyle(
-                      color: secondaryTextColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            // Amount (Tabular Figures) & Test Hint
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  amountFormatted,
-                  style: TextStyle(
-                    color: isIncome ? incomeColor : textColor,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Uji",
-                      style: TextStyle(
-                        color: secondaryTextColor.withValues(alpha: 0.75),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      CupertinoIcons.chevron_forward,
-                      color: secondaryTextColor.withValues(alpha: 0.45),
-                      size: 11,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── WIDGET: CUSTOM TESTER CARD ──
-  Widget _buildCustomTesterCard(
-      bool isDark, Color textColor, Color secondaryTextColor) {
-    final activeBlue =
-        isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
-
-    return Container(
-      decoration: SakuTheme.groupedCardDecoration(isDark: isDark),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      "Input Teks Notifikasi",
+                      merchant,
                       style: TextStyle(
                         color: textColor,
                         fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                         letterSpacing: -0.2,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _pasteFromClipboard,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              CupertinoIcons.doc_on_clipboard,
-                              color: activeBlue,
-                              size: 13.5,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              "Tempel",
-                              style: TextStyle(
-                                color: activeBlue,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                CupertinoTextField(
-                  controller: _customNotifController,
-                  placeholder:
-                      "Contoh: Pembayaran QRIS di Starbucks Rp 55.000 sukses",
-                  placeholderStyle: TextStyle(
-                    color: secondaryTextColor.withValues(alpha: 0.55),
-                    fontSize: 13,
-                  ),
-                  style: TextStyle(color: textColor, fontSize: 13.5),
-                  maxLines: 3,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? Colors.black.withValues(alpha: 0.35)
-                        : const Color(0xFF767680).withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.065)
-                          : Colors.black.withValues(alpha: 0.04),
-                      width: 0.75,
-                    ),
-                  ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                amountFormatted,
+                style: TextStyle(
+                  color: isIncome ? incomeColor : textColor,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                const SizedBox(height: 12),
-                BouncyTouchWrapper(
-                  scaleFactor: 0.96,
-                  onTap: _testCustomInput,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    decoration: BoxDecoration(
-                      color: activeBlue,
-                      borderRadius: BorderRadius.circular(14),
-                      boxShadow: [
-                        BoxShadow(
-                          color: activeBlue.withValues(alpha: 0.30),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          CupertinoIcons.sparkles,
-                          color: Colors.white,
-                          size: 16,
-                        ),
-                        SizedBox(width: 6),
-                        Text(
-                          "Jalankan Engine Parser",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                CupertinoIcons.chevron_forward,
+                color: secondaryTextColor.withValues(alpha: 0.42),
+                size: 13,
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  // ── WIDGET: 100% ON-DEVICE PRIVACY CARD ──
-  Widget _buildPrivacyCard(
-      bool isDark, Color textColor, Color secondaryTextColor) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark
-            ? SakuTheme.darkCard.withValues(alpha: 0.70)
-            : Colors.white.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.06)
-              : Colors.black.withValues(alpha: 0.05),
-          width: 0.75,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            CupertinoIcons.lock_shield_fill,
-            color: secondaryTextColor,
-            size: 19,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "100% Keamanan & Privasi On-Device",
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.1,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  "SakuAman tidak membutuhkan akses login akun bank atau API perbankan pihak ketiga. Seluruh parsing notifikasi berjalan 100% offline di smartphone Anda tanpa transmisi data keluar.",
-                  style: TextStyle(
-                    color: secondaryTextColor,
-                    fontSize: 11.5,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── WIDGET: FLOATING DYNAMIC ISLAND TOAST BANNER ──
+  // ── FLOATING STATUS TOAST ──
   Widget _buildDynamicToast(bool isDark, Color textColor) {
     final bool isError = _toastError != null;
     final tx = _detectedToast;
     final accentColor = isError
-        ? const Color(0xFFFF3B30)
+        ? SakuTheme.crimsonRed
         : (isDark ? const Color(0xFF30D158) : const Color(0xFF34C759));
+    final bool hasBrandSource = !isError &&
+        tx != null &&
+        tx.source.isNotEmpty &&
+        tx.source != 'Saku' &&
+        tx.source != 'SakuAman';
 
     return GestureDetector(
       onTap: () {
@@ -1162,51 +1200,59 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
       },
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(22),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.08),
-              blurRadius: 20,
+              color: Colors.black.withValues(alpha: isDark ? 0.50 : 0.10),
+              blurRadius: 22,
               offset: const Offset(0, 6),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(22),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               decoration: BoxDecoration(
                 color: isDark
                     ? SakuTheme.darkCard.withValues(alpha: 0.92)
                     : Colors.white.withValues(alpha: 0.94),
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: accentColor.withValues(alpha: isDark ? 0.38 : 0.45),
+                  color: accentColor.withValues(alpha: isDark ? 0.38 : 0.42),
                   width: 0.9,
                 ),
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: accentColor.withValues(alpha: 0.15),
-                    ),
-                    child: Center(
-                      child: Icon(
-                        isError
-                            ? CupertinoIcons.exclamationmark_circle_fill
-                            : CupertinoIcons.checkmark_circle_fill,
-                        color: accentColor,
-                        size: 18,
+                  if (hasBrandSource)
+                    BankLogoBadge(
+                      bankKey: tx.source,
+                      name: tx.source,
+                      size: 32,
+                      borderRadius: 9,
+                    )
+                  else
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: accentColor.withValues(alpha: 0.15),
+                      ),
+                      child: Center(
+                        child: Icon(
+                          isError
+                              ? CupertinoIcons.exclamationmark_circle_fill
+                              : CupertinoIcons.checkmark_circle_fill,
+                          color: accentColor,
+                          size: 18,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1214,8 +1260,10 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                       children: [
                         Text(
                           isError
-                              ? "Peringatan Parser"
-                              : "Auto-Catat Berhasil",
+                              ? 'Perlu Perhatian'
+                              : (tx?.amount == 0
+                                  ? 'Status Sistem'
+                                  : 'Tercatat Otomatis'),
                           style: TextStyle(
                             color: accentColor,
                             fontSize: 11.5,
@@ -1226,11 +1274,13 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                         Text(
                           isError
                               ? _toastError!
-                              : "${tx?.title ?? ''} • ${tx?.source ?? ''}",
+                              : (tx != null && tx.amount > 0
+                                  ? '${tx.title} • ${tx.source}'
+                                  : (tx?.title ?? '')),
                           style: TextStyle(
                             color: textColor,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1238,7 +1288,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                       ],
                     ),
                   ),
-                  if (!isError && tx != null) ...[
+                  if (!isError && tx != null && tx.amount > 0) ...[
                     const SizedBox(width: 8),
                     Text(
                       tx.formattedAmount,
@@ -1246,7 +1296,7 @@ class _NotificationListenerScreenState extends State<NotificationListenerScreen>
                         color: tx.type == TransactionType.income
                             ? accentColor
                             : textColor,
-                        fontSize: 13,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w700,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),

@@ -43,17 +43,25 @@ class BankTemplate {
     required String accountNo,
     String? role,
     double initialBalance = 0.0,
+    int? createdAtMs,
   }) {
-    final uniqueId = '${id}_${DateTime.now().millisecondsSinceEpoch}';
+    final nowMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
+    final uniqueId = '${id}_$nowMs';
+    final msStr = nowMs.toString();
+    final fallbackDigits =
+        msStr.length >= 4 ? msStr.substring(msStr.length - 4) : msStr.padLeft(4, '0');
+    final isCash = iconKey == 'cash' || id == 'cash';
+    final defaultAccountNo = isCash ? 'Dompet Fisik' : '•••• $fallbackDigits';
     return WalletAccount(
       id: uniqueId,
       name: name,
       sourceKey: sourceKey,
-      accountNo: accountNo.trim().isEmpty ? '•••• ${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}' : accountNo.trim(),
+      accountNo: accountNo.trim().isEmpty ? defaultAccountNo : accountNo.trim(),
       role: (role != null && role.trim().isNotEmpty) ? role.trim() : defaultRole,
       initialBalance: initialBalance,
       colorValue: colorValue,
       iconKey: iconKey,
+      createdAtMs: nowMs,
     );
   }
 

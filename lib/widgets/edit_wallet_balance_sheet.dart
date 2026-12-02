@@ -6,8 +6,9 @@ import '../models/wallet_account.dart';
 import '../services/wallet_storage.dart';
 import 'bouncy_touch_wrapper.dart';
 import 'bank_logo_badge.dart';
+import 'floating_glass_sheet.dart';
 
-/// Bottom Sheet VisionOS / Fintech Keypad Apple iOS
+/// Sheet VisionOS / Fintech Keypad Apple iOS
 /// Dilengkapi Built-in Custom Numpad:
 /// 1. 0ms Latency (Zero Delay) — Tanpa menunggu Gboard/IME Android cold-start
 /// 2. 144Hz Silky Smooth — Tidak ada layout jump / window resize lag
@@ -17,6 +18,7 @@ class EditWalletBalanceSheet extends StatefulWidget {
   final String? userId;
   final bool isDark;
   final VoidCallback? onSaved;
+  final bool embeddedInGlass;
 
   const EditWalletBalanceSheet({
     super.key,
@@ -24,6 +26,7 @@ class EditWalletBalanceSheet extends StatefulWidget {
     this.userId,
     required this.isDark,
     this.onSaved,
+    this.embeddedInGlass = false,
   });
 
   static Future<void> show(
@@ -33,17 +36,17 @@ class EditWalletBalanceSheet extends StatefulWidget {
     required bool isDark,
     VoidCallback? onSaved,
   }) {
-    HapticFeedback.selectionClick();
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: isDark ? 0.65 : 0.40),
-      builder: (ctx) => EditWalletBalanceSheet(
+    return FloatingGlassSheet.show<void>(
+      context,
+      isDark: isDark,
+      barrierLabel: 'Tutup Atur Saldo Awal',
+      maxHeightFraction: 0.86,
+      builder: (_, _) => EditWalletBalanceSheet(
         wallet: wallet,
         userId: userId,
         isDark: isDark,
         onSaved: onSaved,
+        embeddedInGlass: true,
       ),
     );
   }
@@ -102,7 +105,7 @@ class _EditWalletBalanceSheetState extends State<EditWalletBalanceSheet> {
   void _addPreset(double increment) {
     HapticFeedback.lightImpact();
     setState(() {
-      final updated = _currentAmount + increment;
+      final updated = (_currentAmount + increment).clamp(0.0, 999999999999.0);
       _digits = updated.toInt().toString();
     });
   }
@@ -129,7 +132,7 @@ class _EditWalletBalanceSheetState extends State<EditWalletBalanceSheet> {
     if (!mounted) return;
 
     final formatted = _formattedDisplay;
-    Navigator.pop(context);
+    FloatingGlassSheet.close(context, fast: true);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -162,6 +165,241 @@ class _EditWalletBalanceSheetState extends State<EditWalletBalanceSheet> {
 
     final wallet = widget.wallet;
 
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ── 1. APPLE DRAG HANDLE ──
+          Center(
+            child: Container(
+              width: 38,
+              height: 4.5,
+              decoration: BoxDecoration(
+                color: secondaryTextColor.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // ── 2. HEADER REKENING & TOMBOL CLOSE ──
+          Row(
+            children: [
+              BankLogoBadge(
+                bankKey: wallet.sourceKey,
+                name: wallet.name,
+                color: wallet.color,
+                size: 42,
+                showShadow: true,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      wallet.name,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "${wallet.maskedAccountNo} • ${wallet.role.split('•').first.trim()}",
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 14),
+
+          Flexible(
+            child: SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // ── 3. HERO BIG NUMERICAL AMOUNT CARD ──
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : const Color(0xFF0F172A).withValues(alpha: 0.045),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.10)
+                            : Colors.black.withValues(alpha: 0.06),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              "SALDO PEMBUKA",
+                              style: TextStyle(
+                                color: secondaryTextColor,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
+                            if (_digits.isNotEmpty)
+                              BouncyTouchWrapper(
+                                scaleFactor: 0.92,
+                                onTap: _resetAmount,
+                                child: Text(
+                                  "Reset",
+                                  style: TextStyle(
+                                    color: const Color(0xFFFF3B30).withValues(alpha: 0.9),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            _formattedDisplay,
+                            style: TextStyle(
+                              color: _digits.isEmpty ? secondaryTextColor.withValues(alpha: 0.4) : textColor,
+                              fontSize: 32,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.5,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  // ── 4. QUICK PRESET NOMINAL CHIPS (+500rb, +1 Jt, +5 Jt, +10 Jt) ──
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        _buildPresetChip("+500 Ribu", 500000, isDark, secondaryTextColor),
+                        const SizedBox(width: 8),
+                        _buildPresetChip("+1 Juta", 1000000, isDark, secondaryTextColor),
+                        const SizedBox(width: 8),
+                        _buildPresetChip("+5 Juta", 5000000, isDark, secondaryTextColor),
+                        const SizedBox(width: 8),
+                        _buildPresetChip("+10 Juta", 10000000, isDark, secondaryTextColor),
+                        const SizedBox(width: 8),
+                        _buildPresetChip("+25 Juta", 25000000, isDark, secondaryTextColor),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // ── 5. CUSTOM FINTECH KEYPAD (0ms LATENCY, 144Hz SMOOTH) ──
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Column(
+                      children: [
+                        _buildKeyRow(['1', '2', '3'], isDark, textColor),
+                        const SizedBox(height: 8),
+                        _buildKeyRow(['4', '5', '6'], isDark, textColor),
+                        const SizedBox(height: 8),
+                        _buildKeyRow(['7', '8', '9'], isDark, textColor),
+                        const SizedBox(height: 8),
+                        _buildKeyRow(['000', '0', 'backspace'], isDark, textColor),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // ── 6. PRIMARY CTA BUTTON ("SIMPAN SALDO AWAL") ──
+                  BouncyTouchWrapper(
+                    scaleFactor: 0.97,
+                    onTap: _save,
+                    child: Container(
+                      height: 50,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF007AFF), Color(0xFF0056B3)],
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF007AFF).withValues(alpha: 0.35),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: const Center(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(CupertinoIcons.checkmark_alt,
+                                  color: Colors.white, size: 18),
+                              SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  "Simpan Saldo Awal",
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (widget.embeddedInGlass) {
+      return content;
+    }
+
     return RepaintBoundary(
       child: Container(
         decoration: BoxDecoration(
@@ -185,236 +423,7 @@ class _EditWalletBalanceSheetState extends State<EditWalletBalanceSheet> {
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // ── 1. APPLE DRAG HANDLE ──
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4.5,
-                    decoration: BoxDecoration(
-                      color: secondaryTextColor.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // ── 2. HEADER REKENING & TOMBOL CLOSE ──
-                Row(
-                  children: [
-                    BankLogoBadge(
-                      bankKey: wallet.sourceKey,
-                      name: wallet.name,
-                      color: wallet.color,
-                      size: 42,
-                      showShadow: true,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            wallet.name,
-                            style: TextStyle(
-                              color: textColor,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.3,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            "${wallet.accountNo} • ${wallet.role.split('•').first.trim()}",
-                            style: TextStyle(
-                              color: secondaryTextColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    BouncyTouchWrapper(
-                      scaleFactor: 0.90,
-                      onTap: () => Navigator.pop(context),
-                      child: Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : Colors.black.withValues(alpha: 0.05),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          CupertinoIcons.xmark,
-                          color: secondaryTextColor,
-                          size: 13,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-
-                // ── 3. HERO BIG NUMERICAL AMOUNT CARD ──
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.05)
-                        : const Color(0xFFF2F4F7),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.10)
-                          : Colors.black.withValues(alpha: 0.06),
-                      width: 1.0,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            "SALDO PEMBUKA",
-                            style: TextStyle(
-                              color: secondaryTextColor,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
-                            ),
-                          ),
-                          if (_digits.isNotEmpty)
-                            BouncyTouchWrapper(
-                              scaleFactor: 0.92,
-                              onTap: _resetAmount,
-                              child: Text(
-                                "Reset",
-                                style: TextStyle(
-                                  color: const Color(0xFFFF3B30).withValues(alpha: 0.9),
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _formattedDisplay,
-                          style: TextStyle(
-                            color: _digits.isEmpty ? secondaryTextColor.withValues(alpha: 0.4) : textColor,
-                            fontSize: 32,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 10),
-
-                // ── 4. QUICK PRESET NOMINAL CHIPS (+500rb, +1 Jt, +5 Jt, +10 Jt) ──
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  child: Row(
-                    children: [
-                      _buildPresetChip("+500 Ribu", 500000, isDark, secondaryTextColor),
-                      const SizedBox(width: 8),
-                      _buildPresetChip("+1 Juta", 1000000, isDark, secondaryTextColor),
-                      const SizedBox(width: 8),
-                      _buildPresetChip("+5 Juta", 5000000, isDark, secondaryTextColor),
-                      const SizedBox(width: 8),
-                      _buildPresetChip("+10 Juta", 10000000, isDark, secondaryTextColor),
-                      const SizedBox(width: 8),
-                      _buildPresetChip("+25 Juta", 25000000, isDark, secondaryTextColor),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-
-                // ── 5. CUSTOM FINTECH KEYPAD (0ms LATENCY, 144Hz SMOOTH) ──
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Column(
-                    children: [
-                      _buildKeyRow(['1', '2', '3'], isDark, textColor),
-                      const SizedBox(height: 8),
-                      _buildKeyRow(['4', '5', '6'], isDark, textColor),
-                      const SizedBox(height: 8),
-                      _buildKeyRow(['7', '8', '9'], isDark, textColor),
-                      const SizedBox(height: 8),
-                      _buildKeyRow(['000', '0', 'backspace'], isDark, textColor),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-
-                // ── 6. PRIMARY CTA BUTTON ("SIMPAN SALDO AWAL") ──
-                BouncyTouchWrapper(
-                  scaleFactor: 0.97,
-                  onTap: _save,
-                  child: Container(
-                    height: 50,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF007AFF), Color(0xFF0056B3)],
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF007AFF).withValues(alpha: 0.35),
-                          blurRadius: 14,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: const Center(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(CupertinoIcons.checkmark_alt,
-                              color: Colors.white, size: 18),
-                          SizedBox(width: 8),
-                          Text(
-                            "Simpan Saldo Awal",
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: content,
         ),
       ),
     );

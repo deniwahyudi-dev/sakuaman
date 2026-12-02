@@ -184,4 +184,157 @@ void main() {
       expect(urlQr.amount, 28000);
     });
   });
+
+  group('ReceiptParserEngine - Header Repair, Cities & Merchant Memory', () {
+    test('reconstructTextRows uses bounding right to merge tight OCR fragments vs columns', () {
+      final reconstructed = ReceiptParserEngine.reconstructTextRows([
+        const ReceiptOcrLine(
+          text: 'ZAMZ',
+          top: 10,
+          bottom: 30,
+          left: 20,
+          right: 60,
+        ),
+        const ReceiptOcrLine(
+          text: 'AM',
+          top: 11,
+          bottom: 31,
+          left: 61, // gap 1px <= 20 * 0.06 (1.2px) -> merges ZAMZAM
+          right: 85,
+        ),
+        const ReceiptOcrLine(
+          text: 'COFFEE',
+          top: 10,
+          bottom: 30,
+          left: 95, // normal word gap 10px -> single space
+          right: 165,
+        ),
+        const ReceiptOcrLine(
+          text: '12.000',
+          top: 10,
+          bottom: 30,
+          left: 250, // wide column gap 85px -> triple space
+          right: 320,
+        ),
+      ]);
+
+      expect(reconstructed, 'ZAMZAM COFFEE   12.000');
+    });
+
+    test('repairs space-split header business words without user history', () {
+      final parsed = ReceiptParserEngine.parseReceiptText(
+        'ZAMZ AM COFFEE\nKOPI SUSU   12.000\nTOTAL BAYAR   12.000',
+      );
+
+      expect(parsed, isNotNull);
+      expect(parsed!.merchant, 'Zamzam Coffee');
+      expect(parsed.amount, 12000);
+      expect(parsed.category, 'Makanan');
+    });
+
+    test('skips standalone city, province, branch, and address header lines', () {
+      final parsed = ReceiptParserEngine.parseReceiptText(
+        'SURABAYA\nKOTA SURABAYA 60241\nJAWA TIMUR\nCABANG DARMO\nWARUNG KOPI SENJA\nJL. DARMO NO. 12\nES KOPI   24.000\nTOTAL   24.000',
+      );
+
+      expect(parsed, isNotNull);
+      expect(parsed!.merchant, 'Warung Kopi Senja');
+      expect(parsed.amount, 24000);
+      expect(
+        parsed.detectedItems.any((e) => e.toUpperCase().contains('SURABAYA')),
+        false,
+      );
+      expect(
+        parsed.detectedItems.any((e) => e.toUpperCase().contains('JAWA TIMUR')),
+        false,
+      );
+    });
+
+    test('keeps shop names that legitimately contain a city word', () {
+      final parsed = ReceiptParserEngine.parseReceiptText(
+        'BAKSO MALANG CAK MAN\nBAKSO URAT   22.000\nTOTAL   22.000',
+      );
+
+      expect(parsed, isNotNull);
+      expect(parsed!.merchant, 'Bakso Malang Cak Man');
+      expect(parsed.amount, 22000);
+    });
+
+    test('resolves blurry or split OCR headers using knownMerchants memory', () {
+      final blurry = ReceiptParserEngine.parseReceiptText(
+        'Z4MZ AM COFFE\nESPRESSO   12.000\nTOTAL   12.000',
+        knownMerchants: ['Zamzam Coffee', 'Warung Bu Sari'],
+      );
+      expect(blurry, isNotNull);
+      expect(blurry!.merchant, 'Zamzam Coffee');
+
+      final splitTwoLine = ReceiptParserEngine.parseReceiptText(
+        'WARUNG\nBU SARI\nAYAM GORENG   18.000\nTOTAL   18.000',
+        knownMerchants: ['Zamzam Coffee', 'Warung Bu Sari'],
+      );
+      expect(splitTwoLine, isNotNull);
+      expect(splitTwoLine!.merchant, 'Warung Bu Sari');
+
+      // Tidak boleh salah mencocokkan dua toko berbeda hanya karena mirip panjangnya
+      final distinct = ReceiptParserEngine.parseReceiptText(
+        'TOKO BAJU\nKAOS POLOS   45.000\nTOTAL   45.000',
+        knownMerchants: ['Toko Buku'],
+      );
+      expect(distinct, isNotNull);
+      expect(distinct!.merchant, 'Toko Baju');
+    });
+  });
+
+  group('ReceiptParserEngine - Offline Math & Blurry Digits', () {
+    test('recovers blurry OCR digit confusables in Rupiah prices without corrupting units', () {
+      final blurry = ReceiptParserEngine.parseReceiptText(
+        'WARUNG TEGAL BAHARI\nSUSU 1L   15.000\nNASI CAMPUR   2O.OOO\nTOTAL BAYAR   Rp 1B.5OO',
+      );
+      expect(blurry, isNotNull);
+      expect(blurry!.amount, 18500);
+
+      final fadedThousands = ReceiptParserEngine.parseReceiptText(
+        'KEDAI KOPI PAGI\nES KOPI   l2.5OO\nTOTAL   l2.5OO',
+      );
+      expect(fadedThousands, isNotNull);
+      expect(fadedThousands!.amount, 12500);
+    });
+
+    test('repairs blurred or truncated TOTAL via cashPaid minus change proof', () {
+      final truncatedTotal = ReceiptParserEngine.parseReceiptText(
+        'ZAMZAM COFFEE\nES KOPI SUSU   18.500\nTOTAL   8.500\nTUNAI   50.000\nKEMBALI   31.500',
+      );
+      expect(truncatedTotal, isNotNull);
+      expect(truncatedTotal!.amount, 18500);
+      expect(truncatedTotal.paidAmount, 50000);
+      expect(truncatedTotal.changeAmount, 31500);
+
+      final misreadTotal = ReceiptParserEngine.parseReceiptText(
+        'WARUNG BU SARI\nTOTAL   28.900\nTUNAI   50.000\nKEMBALI   23.100',
+      );
+      expect(misreadTotal, isNotNull);
+      expect(misreadTotal!.amount, 26900);
+    });
+
+    test('computes subtotal plus tax/service minus discount and unlabelled item math', () {
+      final subtotalWithTax = ReceiptParserEngine.parseReceiptText(
+        'RESTO NUSANTARA\nSUBTOTAL   100.000\nPB1 10%   10.000\nSERVICE CHARGE   5.000\nDISKON   15.000',
+      );
+      expect(subtotalWithTax, isNotNull);
+      expect(subtotalWithTax!.amount, 100000);
+
+      final handwritten = ReceiptParserEngine.parseReceiptText(
+        'WARUNG PAK JOKO\n2x Es Teh @4rb\nNasi Ayam   18rb\nService Motor 150.000',
+      );
+      expect(handwritten, isNotNull);
+      // 2 * 4.000 + 18.000 + 150.000 = 176.000 (Service Motor tetap dihitung sebagai item)
+      expect(handwritten!.amount, 176000);
+
+      final inlinePlus = ReceiptParserEngine.parseReceiptText(
+        'KANTIN SEHAT\nNasi 15rb + Teh 5rb\nGorengan 2 @ 2.500',
+      );
+      expect(inlinePlus, isNotNull);
+      expect(inlinePlus!.amount, 25000);
+    });
+  });
 }

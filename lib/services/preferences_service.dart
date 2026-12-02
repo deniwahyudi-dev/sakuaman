@@ -7,6 +7,9 @@ class PreferencesService {
   static const String _keyIsMigrated = 'saku_is_migrated_to_sql';
   static const String _keyBiometricEnabled = 'saku_biometric_enabled';
   static const String _keyHideBalance = 'saku_hide_balance';
+  static const String _keyScreenPrivacy = 'saku_screen_privacy_enabled';
+  static const String _keyAutoNotifEnabled = 'saku_auto_notif_enabled';
+  static const String _keyDisplayName = 'saku_profile_display_name';
 
   /// Ambil status Tema (Light Mode Only)
   static Future<bool> isDarkMode() async => false;
@@ -83,6 +86,66 @@ class PreferencesService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_keyHideBalance, hidden);
+    } catch (_) {}
+  }
+
+  // ── PRIVASI LAYAR (ANTI-SCREENSHOT / RECENTS) ──
+
+  static Future<bool> isScreenPrivacyEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_keyScreenPrivacy) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setScreenPrivacyEnabled(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyScreenPrivacy, enabled);
+    } catch (_) {}
+  }
+
+  // ── AUTO-DETECT NOTIFIKASI ──
+
+  static Future<bool> isAutoNotifEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_keyAutoNotifEnabled) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> setAutoNotifEnabled(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyAutoNotifEnabled, enabled);
+    } catch (_) {}
+  }
+
+  // ── NAMA PROFIL LOKAL (TANPA LOGIN) ──
+
+  static Future<String?> getDisplayName() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final val = prefs.getString(_keyDisplayName)?.trim();
+      return (val != null && val.isNotEmpty) ? val : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setDisplayName(String name) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = name.trim();
+      if (trimmed.isEmpty) {
+        await prefs.remove(_keyDisplayName);
+      } else {
+        await prefs.setString(_keyDisplayName, trimmed);
+      }
     } catch (_) {}
   }
 }

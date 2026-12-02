@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../widgets/ambient_mesh_background.dart';
 import '../widgets/saku_logo.dart';
 import 'onboarding_screen.dart';
-import 'auth_screen.dart';
 import 'main_tab_screen.dart';
 
 /// Screen Pembuka Otentik ala Apple iOS
@@ -13,12 +12,14 @@ class SplashScreen extends StatefulWidget {
   final bool isDark;
   final bool hasSeenOnboarding;
   final bool isLoggedIn;
+  final bool initialBiometricLocked;
 
   const SplashScreen({
     super.key,
     this.isDark = false,
     this.hasSeenOnboarding = false,
-    this.isLoggedIn = false,
+    this.isLoggedIn = true,
+    this.initialBiometricLocked = false,
   });
 
   @override
@@ -63,11 +64,15 @@ class _SplashScreenState extends State<SplashScreen>
       if (!mounted) return;
       Widget targetScreen;
       if (!widget.hasSeenOnboarding) {
-        targetScreen = OnboardingScreen(isDark: widget.isDark);
-      } else if (!widget.isLoggedIn) {
-        targetScreen = AuthScreen(isDark: widget.isDark, onThemeChanged: () {});
+        targetScreen = OnboardingScreen(
+          isDark: widget.isDark,
+          initialBiometricLocked: widget.initialBiometricLocked,
+        );
       } else {
-        targetScreen = MainTabScreen(initialIsDark: widget.isDark);
+        targetScreen = MainTabScreen(
+          initialIsDark: widget.isDark,
+          initialBiometricLocked: widget.initialBiometricLocked,
+        );
       }
 
       Navigator.of(context).pushReplacement(

@@ -179,6 +179,16 @@ CREATE TABLE users (
     return result.isNotEmpty ? result.first : null;
   }
 
+  Future<void> updateUserName(String id, String name) async {
+    final db = await instance.database;
+    await db.update(
+      'users',
+      {'name': name},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<void> migrateTransactionsToUser(String userId) async {
     final db = await instance.database;
     await db.update(

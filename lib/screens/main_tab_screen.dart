@@ -15,14 +15,15 @@ import '../services/transaction_storage.dart';
 import '../services/auth_service.dart';
 import '../services/wallet_storage.dart';
 import '../services/biometric_service.dart';
+import '../services/system_optimization_service.dart';
 import '../models/wallet_account.dart';
 import '../theme/saku_theme.dart';
 import '../models/user.dart';
-import 'auth_screen.dart';
 import '../widgets/ambient_mesh_background.dart';
 import '../widgets/add_transaction_sheet.dart';
 import '../widgets/receipt_scanner_sheet.dart';
 import '../widgets/bouncy_touch_wrapper.dart';
+import '../widgets/saku_logo.dart';
 import '../widgets/transaction_detail_sheet.dart';
 import 'dashboard_screen.dart';
 import 'history_screen.dart';
@@ -35,11 +36,13 @@ enum _PlusMorphStage { idle, dock, income, expense, scanner }
 class MainTabScreen extends StatefulWidget {
   final bool initialIsDark;
   final List<TransactionModel>? initialTransactions;
+  final bool initialBiometricLocked;
 
   const MainTabScreen({
     super.key,
     this.initialIsDark = false,
     this.initialTransactions,
+    this.initialBiometricLocked = false,
   });
 
   @override
@@ -47,7 +50,7 @@ class MainTabScreen extends StatefulWidget {
 }
 
 class _MainTabScreenState extends State<MainTabScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _currentIndex = 0;
   late bool _isDark;
   _PlusMorphStage _plusStage = _PlusMorphStage.idle;
@@ -70,6 +73,9 @@ class _MainTabScreenState extends State<MainTabScreen>
   // Hold-drag rubber-band & spring bounce state untuk panel '+' (selaras dengan Struk Singkat)
   Ticker? _plusDragTicker;
   Duration? _plusDragLastTick;
+  double _plusDragOffsetX = 0.0;
+  double _plusDragVelX = 0.0;
+  double _plusRawPullX = 0.0;
   double _plusDragOffsetY = 0.0;
   double _plusDragVel = 0.0;
   double _plusRawPullY = 0.0;
@@ -81,8 +87,6 @@ class _MainTabScreenState extends State<MainTabScreen>
   double _navExpandTarget = 0.0;
   int _lastOrbTabIndex = 0;
   int? _tabFromIndex;
-  double _tabSlideDir = 1.0;
-  double _tabTravelSpan = 1.0;
   double _pageAnimProgress = 1.0;
   double _pageAnimVel = 0.0;
   final ValueNotifier<int> _aiScanSignal = ValueNotifier<int>(0);
@@ -95,6 +99,12 @@ class _MainTabScreenState extends State<MainTabScreen>
   double _undoVel = 0.0;
   double _undoTarget = 0.0;
   double _undoDragOffsetY = 0.0;
+  double _undoDragVelY = 0.0;
+  double _undoRawPullY = 0.0;
+  double _undoBloomProgress = 1.0;
+  double _undoBloomVel = 0.0;
+  bool _isUndoInteracting = false;
+  bool _undoDismissedByUndo = false;
   bool _isSearchOpen = false;
   bool _seedLeftSplit = false;
   bool _wideSearch = false;
@@ -106,6 +116,10 @@ class _MainTabScreenState extends State<MainTabScreen>
   final TextEditingController _historySearchController = TextEditingController();
   final FocusNode _historySearchFocusNode = FocusNode();
   bool _isBiometricLocked = false;
+  bool _biometricOverlayMounted = false;
+  bool _isBiometricChecking = false;
+  bool _shouldRelockOnResume = false;
+  DateTime? _lastBiometricUnlockedAt;
 
   void _ensurePlusDragTicking() {
     final ticker = _plusDragTicker ??= createTicker(_onPlusDragTick);
@@ -123,6 +137,24 @@ class _MainTabScreenState extends State<MainTabScreen>
     if (dt <= 0) return;
 
     bool busy = false;
+
+    if (!_isPlusDragging &&
+        (_plusDragOffsetX.abs() > 0.1 || _plusDragVelX.abs() > 0.5)) {
+      final (double dx, double dvx) = liquidGlassSpringStep(
+        x: _plusDragOffsetX,
+        vel: _plusDragVelX,
+        target: 0.0,
+        dt: dt,
+        stiffness: _isClosingPlus ? 240.0 : 220.0,
+        damping: _isClosingPlus ? 28.0 : 14.5,
+      );
+      _plusDragOffsetX = dx;
+      _plusDragVelX = dvx;
+      busy = true;
+    } else if (!_isPlusDragging) {
+      _plusDragOffsetX = 0.0;
+      _plusDragVelX = 0.0;
+    }
 
     if (!_isPlusDragging &&
         (_plusDragOffsetY.abs() > 0.1 || _plusDragVel.abs() > 0.5)) {
@@ -178,7 +210,7 @@ class _MainTabScreenState extends State<MainTabScreen>
       _navExpandVel = 0.0;
     }
 
-    if (_pendingDeleteTx != null && _undoTarget > 0.5) {
+    if (_pendingDeleteTx != null && _undoTarget > 0.5 && !_isUndoInteracting) {
       _undoCountdown = (_undoCountdown - dt / _undoSeconds).clamp(0.0, 1.0);
       busy = true;
       if (_undoCountdown <= 0.0) {
@@ -188,13 +220,19 @@ class _MainTabScreenState extends State<MainTabScreen>
 
     if ((_undoProgress - _undoTarget).abs() > 0.002 ||
         _undoVel.abs() > 0.005) {
+      final double springStiffness = _undoTarget > 0.5
+          ? 185.0
+          : (_undoDismissedByUndo ? 340.0 : 220.0);
+      final double springDamping = _undoTarget > 0.5
+          ? 14.5
+          : (_undoDismissedByUndo ? 26.0 : 23.0);
       final (double ux, double uv) = liquidGlassSpringStep(
         x: _undoProgress,
         vel: _undoVel,
         target: _undoTarget,
         dt: dt,
-        stiffness: _undoTarget > 0.5 ? 200.0 : 240.0,
-        damping: _undoTarget > 0.5 ? 16.5 : 24.0,
+        stiffness: springStiffness,
+        damping: springDamping,
       );
       _undoProgress = ux;
       _undoVel = uv;
@@ -204,7 +242,56 @@ class _MainTabScreenState extends State<MainTabScreen>
       _undoVel = 0.0;
       if (_undoTarget == 0.0) {
         _undoDragOffsetY = 0.0;
+        _undoDragVelY = 0.0;
+        _undoRawPullY = 0.0;
+        _undoDismissedByUndo = false;
       }
+    }
+
+    if ((_undoBloomProgress - 1.0).abs() > 0.002 ||
+        _undoBloomVel.abs() > 0.005) {
+      final (double bx, double bv) = liquidGlassSpringStep(
+        x: _undoBloomProgress,
+        vel: _undoBloomVel,
+        target: 1.0,
+        dt: dt,
+        stiffness: 155.0,
+        damping: 12.2,
+      );
+      _undoBloomProgress = bx;
+      _undoBloomVel = bv;
+      busy = true;
+    } else {
+      _undoBloomProgress = 1.0;
+      _undoBloomVel = 0.0;
+    }
+
+    if (!_isUndoInteracting &&
+        (_undoDragOffsetY.abs() > 0.1 || _undoDragVelY.abs() > 0.5)) {
+      if (_undoTarget > 0.5) {
+        // Kembali ke posisi diam dengan pegas lembut jika tarikan dilepas sebelum batas tutup
+        final (double dy, double dvy) = liquidGlassSpringStep(
+          x: _undoDragOffsetY,
+          vel: _undoDragVelY,
+          target: 0.0,
+          dt: dt,
+          stiffness: 250.0,
+          damping: 17.5,
+        );
+        _undoDragOffsetY = dy;
+        _undoDragVelY = dvy;
+        busy = true;
+      } else if (!_undoDismissedByUndo && _undoDragVelY.abs() > 0.5) {
+        // Saat swipe-to-dismiss, biarkan inersia lanjut turun mulus tanpa lompat balik ke atas
+        _undoDragOffsetY =
+            (_undoDragOffsetY + _undoDragVelY * dt).clamp(-24.0, 96.0);
+        _undoDragVelY *= math.exp(-8.0 * dt);
+        busy = true;
+      }
+    } else if (!_isUndoInteracting && _undoTarget > 0.5) {
+      _undoDragOffsetY = 0.0;
+      _undoDragVelY = 0.0;
+      _undoRawPullY = 0.0;
     }
 
     if (_tabFromIndex != null &&
@@ -215,8 +302,8 @@ class _MainTabScreenState extends State<MainTabScreen>
         vel: _pageAnimVel,
         target: 1.0,
         dt: dt,
-        stiffness: 118.0,
-        damping: 14.6,
+        stiffness: 230.0,
+        damping: 31.0,
       );
       _pageAnimProgress = px;
       _pageAnimVel = pv;
@@ -236,11 +323,9 @@ class _MainTabScreenState extends State<MainTabScreen>
   void _applyTabSwitch(int index) {
     if (_currentIndex == index) return;
     _tabFromIndex = _currentIndex;
-    _tabSlideDir = index > _currentIndex ? 1.0 : -1.0;
-    _tabTravelSpan = (index - _currentIndex).abs().toDouble().clamp(1.0, 3.0);
     _currentIndex = index;
     _pageAnimProgress = 0.0;
-    _pageAnimVel = 0.35;
+    _pageAnimVel = 0.0;
     _lastOrbGlyphSwapAt = DateTime.now();
     _syncNavExpandTarget(index);
     _ensurePlusDragTicking();
@@ -271,6 +356,9 @@ class _MainTabScreenState extends State<MainTabScreen>
 
   void _resetPlusDragState() {
     _plusDragTicker?.stop();
+    _plusDragOffsetX = 0.0;
+    _plusDragVelX = 0.0;
+    _plusRawPullX = 0.0;
     _plusDragOffsetY = 0.0;
     _plusDragVel = 0.0;
     _plusRawPullY = 0.0;
@@ -648,49 +736,115 @@ class _MainTabScreenState extends State<MainTabScreen>
     ProMotionManager.instance.initialize();
     if (widget.initialTransactions != null) {
       _transactions = List<TransactionModel>.from(widget.initialTransactions!);
+      if (widget.initialBiometricLocked) {
+        _isBiometricLocked = true;
+        _biometricOverlayMounted = true;
+      }
     } else {
+      if (widget.initialBiometricLocked) {
+        // Kunci buram langsung di frame-0 setelah Splash agar saldo tidak sempat berkedip
+        _isBiometricLocked = true;
+        _biometricOverlayMounted = true;
+      }
+      WidgetsBinding.instance.addObserver(this);
+      _initSystemPrivacy();
       _loadTransactions();
       _initGlobalNotificationListener();
-      _checkBiometricLock();
+      if (widget.initialBiometricLocked) {
+        Future.delayed(const Duration(milliseconds: 420), () {
+          if (mounted) {
+            _checkBiometricLock();
+          }
+        });
+      } else {
+        _checkBiometricLock();
+      }
+    }
+  }
+
+  Future<void> _initSystemPrivacy() async {
+    final screenPrivacy = await PreferencesService.isScreenPrivacyEnabled();
+    await SystemOptimizationService.setScreenPrivacy(screenPrivacy);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (widget.initialTransactions != null) return;
+    if (state == AppLifecycleState.paused) {
+      _lockOnBackgroundIfEnabled();
+    } else if (state == AppLifecycleState.resumed) {
+      _initGlobalNotificationListener();
+      if (_shouldRelockOnResume && !_isBiometricChecking) {
+        final recentlyUnlocked = _lastBiometricUnlockedAt != null &&
+            DateTime.now().difference(_lastBiometricUnlockedAt!) <
+                const Duration(milliseconds: 1200);
+        _shouldRelockOnResume = false;
+        if (!recentlyUnlocked) {
+          _checkBiometricLock();
+        }
+      }
+    }
+  }
+
+  Future<void> _lockOnBackgroundIfEnabled() async {
+    if (_isBiometricChecking) return;
+    final enabled = await PreferencesService.isBiometricEnabled();
+    if (enabled && mounted) {
+      _shouldRelockOnResume = true;
+      setState(() {
+        _isBiometricLocked = true;
+        _biometricOverlayMounted = true;
+      });
     }
   }
 
   Future<void> _checkBiometricLock() async {
+    if (_isBiometricChecking) return;
     final enabled = await PreferencesService.isBiometricEnabled();
-    if (!enabled || !mounted) return;
+    if (!mounted) return;
+    if (!enabled) {
+      if (_isBiometricLocked) {
+        setState(() => _isBiometricLocked = false);
+      }
+      return;
+    }
 
-    setState(() => _isBiometricLocked = true);
+    _isBiometricChecking = true;
+    setState(() {
+      _isBiometricLocked = true;
+      _biometricOverlayMounted = true;
+    });
 
     final authenticated = await BiometricService.instance.authenticate(
-      reason: 'Buka Saku — verifikasi identitas Anda',
+      reason: 'Buka SakuAman — verifikasi identitas Anda',
     );
+    _isBiometricChecking = false;
 
     if (!mounted) return;
     if (authenticated) {
+      _shouldRelockOnResume = false;
+      _lastBiometricUnlockedAt = DateTime.now();
       setState(() => _isBiometricLocked = false);
     } else {
-      // Autentikasi gagal/dibatalkan → kembali ke auth screen
-      Navigator.of(context).pushReplacement(
-        CupertinoPageRoute(
-          builder: (_) => AuthScreen(isDark: _isDark, onThemeChanged: () {}),
-        ),
-      );
+      // Tetap kunci overlay agar saldo terlindungi; user bisa ketuk Buka Kunci lagi
+      setState(() {
+        _isBiometricLocked = true;
+        _biometricOverlayMounted = true;
+      });
     }
   }
 
   Future<void> _loadTransactions() async {
-    final user = await AuthService.instance.getCurrentUser();
-    if (user == null) {
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          CupertinoPageRoute(builder: (_) => AuthScreen(isDark: _isDark, onThemeChanged: () {})),
-        );
-      }
-      return;
-    }
+    final user = await AuthService.instance.ensureLocalUser();
+    if (!mounted) return;
     setState(() => _currentUser = user);
-    await _migrateIfNeeded(user.id);
-    final txs = await DatabaseService.instance.getAllTransactions(user.id);
+    List<TransactionModel> txs = const [];
+    try {
+      await _migrateIfNeeded(user.id);
+      txs = await DatabaseService.instance.getAllTransactions(user.id);
+    } on StateError catch (_) {
+      // Abaikan jika sqflite databaseFactory belum aktif di lingkungan widget test
+    }
     final wallets = await WalletStorage.load(user.id);
     if (mounted) {
       setState(() {
@@ -732,22 +886,45 @@ class _MainTabScreenState extends State<MainTabScreen>
 
   void _initGlobalNotificationListener() async {
     try {
+      final autoEnabled = await PreferencesService.isAutoNotifEnabled();
       final isGranted = await NotificationListenerService.isPermissionGranted();
-      if (isGranted) {
+      if (autoEnabled && isGranted) {
         await NativeNotificationService().initialize(
           onTransactionDetected: (tx) {
             if (mounted) {
-              _addTransaction(tx);
+              final resolvedSource = WalletAccount.resolveMatchingWalletSource(
+                tx.source,
+                _wallets,
+              );
+              final routedTx = resolvedSource == tx.source
+                  ? tx
+                  : TransactionModel(
+                      id: tx.id,
+                      title: tx.title,
+                      amount: tx.amount,
+                      type: tx.type,
+                      category: tx.category,
+                      date: tx.date,
+                      source: resolvedSource,
+                      note: tx.note,
+                      userId: tx.userId,
+                    );
+              _addTransaction(routedTx);
             }
           },
         );
         NativeNotificationService().startListening();
+      } else {
+        NativeNotificationService().stopListening();
       }
     } catch (_) {}
   }
 
   @override
   void dispose() {
+    if (widget.initialTransactions == null) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
     final pending = _pendingDeleteTx;
     _pendingDeleteTx = null;
     if (pending != null && widget.initialTransactions == null) {
@@ -769,7 +946,10 @@ class _MainTabScreenState extends State<MainTabScreen>
     return _transactions.where((tx) => tx.id != pending.id).toList();
   }
 
-  void _commitPendingDelete({bool snapImmediately = false}) {
+  void _commitPendingDelete({
+    bool snapImmediately = false,
+    double exitDragVelY = 0.0,
+  }) {
     final txToCommit = _pendingDeleteTx;
     if (txToCommit == null) {
       if (snapImmediately) {
@@ -777,6 +957,11 @@ class _MainTabScreenState extends State<MainTabScreen>
         _undoProgress = 0.0;
         _undoVel = 0.0;
         _undoDragOffsetY = 0.0;
+        _undoDragVelY = 0.0;
+        _undoRawPullY = 0.0;
+        _undoBloomProgress = 1.0;
+        _undoBloomVel = 0.0;
+        _undoDismissedByUndo = false;
       }
       return;
     }
@@ -784,11 +969,17 @@ class _MainTabScreenState extends State<MainTabScreen>
     _transactions.removeWhere((tx) => tx.id == txToCommit.id);
     _undoTarget = 0.0;
     _undoCountdown = 0.0;
-    _undoDragOffsetY = 0.0;
+    _undoDismissedByUndo = false;
+    _undoRawPullY = 0.0;
     if (snapImmediately) {
       _undoProgress = 0.0;
       _undoVel = 0.0;
+      _undoDragOffsetY = 0.0;
+      _undoDragVelY = 0.0;
+      _undoBloomProgress = 1.0;
+      _undoBloomVel = 0.0;
     } else {
+      _undoDragVelY = exitDragVelY;
       _ensurePlusDragTicking();
     }
     if (widget.initialTransactions == null) {
@@ -805,7 +996,11 @@ class _MainTabScreenState extends State<MainTabScreen>
       _pendingDeleteTx = null;
       _undoTarget = 0.0;
       _undoCountdown = 0.0;
-      _undoDragOffsetY = 0.0;
+      _undoDismissedByUndo = true;
+      _isUndoInteracting = false;
+      _undoDragVelY = 0.0;
+      _undoRawPullY = 0.0;
+      _undoBloomVel = 0.55;
     });
     _ensurePlusDragTicking();
   }
@@ -849,6 +1044,12 @@ class _MainTabScreenState extends State<MainTabScreen>
       _undoProgress = 0.0;
       _undoVel = 0.0;
       _undoDragOffsetY = 0.0;
+      _undoDragVelY = 0.0;
+      _undoRawPullY = 0.0;
+      _undoBloomProgress = 0.80;
+      _undoBloomVel = 0.0;
+      _isUndoInteracting = false;
+      _undoDismissedByUndo = false;
     });
     _ensurePlusDragTicking();
   }
@@ -929,6 +1130,20 @@ class _MainTabScreenState extends State<MainTabScreen>
         userId: _currentUser?.id,
         userName: _currentUser?.name,
         userEmail: _currentUser?.email,
+        onUserNameChanged: (newName) {
+          final existing = _currentUser;
+          if (existing != null && mounted) {
+            setState(() {
+              _currentUser = UserModel(
+                id: existing.id,
+                name: newName,
+                email: existing.email,
+                password: existing.password,
+                createdAt: existing.createdAt,
+              );
+            });
+          }
+        },
         onWalletsChanged: _refreshWallets,
         onToggleTheme: _toggleTheme,
         onOpenAutoNotif: _openAutoNotif,
@@ -974,9 +1189,10 @@ class _MainTabScreenState extends State<MainTabScreen>
 
     final double screenWidth = MediaQuery.sizeOf(context).width;
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
-    final double bottomOffset = 20.0 + bottomInset;
-    const double plusSize = 66.0;
     const double sideMargin = 16.0;
+    final double bottomMargin = bottomInset > 0 ? 4.0 : sideMargin;
+    final double bottomOffset = bottomMargin + bottomInset;
+    const double plusSize = 66.0;
     const double gap = 12.0;
     final double navBarWidth = (screenWidth - (sideMargin * 2) - plusSize - gap)
         .clamp(248.0, 360.0);
@@ -985,7 +1201,7 @@ class _MainTabScreenState extends State<MainTabScreen>
         (navBarWidth + (dockFullWidth - navBarWidth) * _navExpandProgress)
             .clamp(navBarWidth * 0.90, dockFullWidth + 6.0);
     final double searchPillWidth = dockFullWidth - plusSize - gap;
-    const double dockHeight = 164.0;
+    const double dockHeight = 172.0;
     final bool showSplitSearchChrome = _isSearchOpen || _wideSearch;
     final bool keepSplitKeyboardLift = showSplitSearchChrome || _seedLeftSplit;
     final bool anyOverlayOpen = _isMorphOpen || _isSearchOpen;
@@ -1040,42 +1256,46 @@ class _MainTabScreenState extends State<MainTabScreen>
                       final bool visible = isCurrent || isOutgoing;
 
                       double pageOpacity = 1.0;
-                      double shiftX = 0.0;
-                      double scaleX = 1.0;
-                      double scaleY = 1.0;
+                      double pageScale = 1.0;
+                      double blurSigma = 0.0;
 
                       if (isPageTransitioning && visible) {
-                        final double t = _pageAnimProgress;
-                        final double velStretch =
-                            (_pageAnimVel.abs() * 0.0055).clamp(0.0, 0.024);
+                        final double t = _pageAnimProgress.clamp(0.0, 1.0);
                         if (isCurrent) {
-                          final double spanFactor =
-                              0.38 + (_tabTravelSpan - 1.0) * 0.06;
-                          shiftX = screenWidth *
-                              spanFactor *
-                              (1.0 - t) *
-                              _tabSlideDir;
-                          final double baseScale =
-                              (0.91 + 0.09 * t).clamp(0.90, 1.015);
-                          scaleX = baseScale * (1.0 + velStretch);
-                          scaleY = baseScale * (1.0 - velStretch * 0.45);
+                          final double enterT =
+                              ((t - 0.10) / 0.90).clamp(0.0, 1.0);
+                          final double eased =
+                              Curves.easeOutCubic.transform(enterT);
+                          pageScale = 0.972 + 0.028 * eased;
                           pageOpacity = Curves.easeOutCubic.transform(
-                            (t / 0.58).clamp(0.0, 1.0),
+                            (t / 0.62).clamp(0.0, 1.0),
                           );
+                          blurSigma = (1.0 - eased) * 10.0;
                         } else {
-                          final double exitT = t.clamp(0.0, 1.0);
-                          shiftX =
-                              -screenWidth * 0.24 * exitT * _tabSlideDir;
-                          final double baseScale =
-                              (1.0 - 0.09 * exitT).clamp(0.90, 1.0);
-                          scaleX = baseScale * (1.0 + velStretch * 0.6);
-                          scaleY = baseScale * (1.0 - velStretch * 0.3);
-                          pageOpacity = (1.0 -
-                                  Curves.easeInOut.transform(
-                                    (exitT / 0.52).clamp(0.0, 1.0),
-                                  ))
-                              .clamp(0.0, 1.0);
+                          final double exitT = (t / 0.42).clamp(0.0, 1.0);
+                          final double eased =
+                              Curves.easeOutCubic.transform(exitT);
+                          pageScale = 1.0 - 0.018 * eased;
+                          pageOpacity = (1.0 - eased).clamp(0.0, 1.0);
+                          blurSigma =
+                              Curves.easeInQuad.transform(exitT) * 7.5;
                         }
+                      }
+
+                      Widget pageContent = KeyedSubtree(
+                        key: ValueKey<int>(i),
+                        child: screens[i],
+                      );
+                      if (isPageTransitioning && visible && blurSigma > 0.25) {
+                        pageContent = ImageFiltered(
+                          key: ValueKey<String>('tab_focus_blur_$i'),
+                          imageFilter: ui.ImageFilter.blur(
+                            sigmaX: blurSigma,
+                            sigmaY: blurSigma,
+                            tileMode: ui.TileMode.clamp,
+                          ),
+                          child: pageContent,
+                        );
                       }
 
                       return Offstage(
@@ -1086,20 +1306,10 @@ class _MainTabScreenState extends State<MainTabScreen>
                             ignoring: !isCurrent,
                             child: Opacity(
                               opacity: pageOpacity,
-                              child: Transform.translate(
-                                offset: Offset(shiftX, 0),
-                                child: Transform(
-                                  alignment: Alignment.center,
-                                  transform: Matrix4.diagonal3Values(
-                                    scaleX,
-                                    scaleY,
-                                    1.0,
-                                  ),
-                                  child: KeyedSubtree(
-                                    key: ValueKey<int>(i),
-                                    child: screens[i],
-                                  ),
-                                ),
+                              child: Transform.scale(
+                                scale: pageScale,
+                                alignment: Alignment.center,
+                                child: pageContent,
                               ),
                             ),
                           ),
@@ -1116,7 +1326,7 @@ class _MainTabScreenState extends State<MainTabScreen>
           left: 0,
           right: 0,
           bottom: 0,
-          height: 92.0 + bottomInset,
+          height: bottomOffset + plusSize + 10.0,
           child: IgnorePointer(
             child: LiquidGlassScrollEdge(
               edge: LiquidGlassEdge.bottom,
@@ -1198,7 +1408,7 @@ class _MainTabScreenState extends State<MainTabScreen>
                       width: animatedNavBarWidth,
                       height: 66,
                       alignment: Alignment.bottomLeft,
-                      margin: const EdgeInsets.only(left: sideMargin, bottom: 20),
+                      margin: EdgeInsets.only(left: sideMargin, bottom: bottomMargin),
                       itemPadding: 2,
                       selectedIndex: _currentIndex,
                       onChanged: (index) {
@@ -1439,19 +1649,36 @@ class _MainTabScreenState extends State<MainTabScreen>
                               ? maxExpandedHeight
                               : (_wideMorph ? dockHeight : plusSize),
                           child: () {
-                            final double pullStretch = _plusDragOffsetY < 0
+                            final double pullStretchY = _plusDragOffsetY < 0
                                 ? ((-_plusDragOffsetY) / 42.0 * 0.036)
                                     .clamp(0.0, 0.04)
                                 : 0.0;
+                            final double pullStretchX = _isMorphFormStage
+                                ? (_plusDragOffsetX.abs() / 4.5 * 0.036)
+                                    .clamp(0.0, 0.038)
+                                : 0.0;
                             final double bloomDelta = _plusBloomProgress - 1.0;
-                            final double plusScaleX =
-                                ((_plusBloomProgress - pullStretch * 0.45)
-                                        .clamp(0.94, 1.06)) *
-                                    orbScale;
-                            final double plusScaleY =
-                                ((1.0 - bloomDelta * 0.48 + pullStretch)
-                                        .clamp(0.94, 1.06)) *
-                                    orbScale;
+                            final double plusScaleX = ((_plusBloomProgress -
+                                        pullStretchY * 0.45 +
+                                        pullStretchX)
+                                    .clamp(0.94, 1.07)) *
+                                orbScale;
+                            final double plusScaleY = ((1.0 -
+                                        bloomDelta * 0.48 +
+                                        pullStretchY -
+                                        pullStretchX * 0.34)
+                                    .clamp(0.94, 1.07)) *
+                                orbScale;
+                            final AlignmentGeometry plusScaleAlignment =
+                                _isMorphOpen
+                                    ? (_isMorphFormStage
+                                        ? Alignment(
+                                            (-_plusDragOffsetX / 1.5)
+                                                .clamp(-1.0, 1.0),
+                                            1.0,
+                                          )
+                                        : Alignment.bottomCenter)
+                                    : Alignment.center;
                             final LiquidGlassStyle restingOrbStyle =
                                 orbAlpha >= 0.999
                                     ? cleanMorphBarStyle
@@ -1466,61 +1693,18 @@ class _MainTabScreenState extends State<MainTabScreen>
                                   (_currentIndex == 3 ||
                                       _navExpandProgress > 0.25),
                               child: Transform.translate(
-                                offset: Offset(orbSlideX, _plusDragOffsetY),
+                                offset: Offset(
+                                  orbSlideX + _plusDragOffsetX,
+                                  _plusDragOffsetY,
+                                ),
                                 child: Transform(
-                                  alignment: _isMorphOpen
-                                      ? Alignment.bottomCenter
-                                      : Alignment.center,
+                                  alignment: plusScaleAlignment,
                                   transform: Matrix4.diagonal3Values(
                                     plusScaleX,
                                     plusScaleY,
                                     1.0,
                                   ),
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.translucent,
-                                    onVerticalDragStart: _isMorphOpen
-                                        ? (_) {
-                                            _isPlusDragging = true;
-                                            _plusRawPullY = _plusDragOffsetY;
-                                            _plusDragVel = 0.0;
-                                          }
-                                        : null,
-                                    onVerticalDragUpdate: _isMorphOpen
-                                        ? (details) {
-                                            if (_isClosingPlus) return;
-                                            _plusRawPullY += details.delta.dy;
-                                            final double nextOffset =
-                                                _plusRawPullY >= 0
-                                                    ? _plusRawPullY.clamp(
-                                                        0.0, 260.0)
-                                                    : -42.0 *
-                                                        rubberBandTanh(
-                                                            (-_plusRawPullY) /
-                                                                76.0);
-                                            setState(() =>
-                                                _plusDragOffsetY = nextOffset);
-                                          }
-                                        : null,
-                                    onVerticalDragEnd: _isMorphOpen
-                                        ? (details) {
-                                            _isPlusDragging = false;
-                                            if (_isClosingPlus) return;
-                                            final double v =
-                                                details.primaryVelocity ?? 0.0;
-                                            if (v > 360 ||
-                                                _plusDragOffsetY > 78) {
-                                              HapticFeedback.selectionClick();
-                                              _togglePlusMorph(false);
-                                              _ensurePlusDragTicking();
-                                            } else {
-                                              _plusDragVel =
-                                                  v.clamp(-600.0, 600.0);
-                                              _plusBloomVel += 0.56;
-                                              _ensurePlusDragTicking();
-                                            }
-                                          }
-                                        : null,
-                                    child: LiquidGlassMorph(
+                                  child: LiquidGlassMorph(
                                       key: ValueKey<String>(
                                           'right_orb_morph_$_orbResetEpoch'),
                                       alignment: Alignment.bottomRight,
@@ -1609,45 +1793,124 @@ class _MainTabScreenState extends State<MainTabScreen>
                                                       refractionWidth: 16.0,
                                                     )
                                                   : restingOrbStyle,
-                                      touch: LiquidGlassTouch(
-                                        flex: showSplitSearchChrome
-                                            ? const LiquidGlassFlex(
-                                                stretch: 0.0,
-                                                squeeze: 0.0,
-                                                lean: 0.0,
-                                                holdScale: 0.0,
-                                                tapScale: 0.0,
-                                              )
-                                            : (_isMorphOpen
-                                                ? receiptSheetTouchFlex
-                                                : const LiquidGlassFlex(
-                                                    stretch: 11.0,
-                                                    squeeze: 0.38,
-                                                    lean: 0.25,
-                                                    grip: 0.65,
-                                                    compressInward: true,
-                                                    holdScale: 0.030,
-                                                    tapScale: 0.018,
-                                                    maxPull: 34.0,
-                                                    advanced:
-                                                        LiquidGlassFlexAdvanced(
-                                                      refractionBoost: 0.18,
-                                                      stiffness: 260.0,
-                                                      damping: 20.0,
-                                                      releaseDamping: 12.0,
+                                      touch: (showSplitSearchChrome ||
+                                              _isMorphFormStage)
+                                          ? null
+                                          : LiquidGlassTouch(
+                                              flex: _isMorphOpen
+                                                  ? receiptSheetTouchFlex
+                                                  : const LiquidGlassFlex(
+                                                      stretch: 11.0,
+                                                      squeeze: 0.38,
+                                                      lean: 0.25,
+                                                      grip: 0.65,
+                                                      compressInward: true,
+                                                      holdScale: 0.030,
+                                                      tapScale: 0.018,
+                                                      maxPull: 34.0,
+                                                      advanced:
+                                                          LiquidGlassFlexAdvanced(
+                                                        refractionBoost: 0.18,
+                                                        stiffness: 260.0,
+                                                        damping: 20.0,
+                                                        releaseDamping: 12.0,
+                                                      ),
                                                     ),
-                                                  )),
-                                      ),
+                                            ),
                                       onEnd: _handleRightSearchMorphEnd,
                                       child: _isMorphOpen
-                                          ? _buildPlusMorphStageContent(
-                                              textColor: textColor,
-                                              secondaryTextColor:
-                                                  secondaryTextColor,
-                                              fullWidth: dockFullWidth,
-                                              dockHeight: dockHeight,
-                                              maxExpandedHeight:
-                                                  maxExpandedHeight,
+                                          ? GestureDetector(
+                                              behavior:
+                                                  HitTestBehavior.translucent,
+                                              onPanStart: (_) {
+                                                _isPlusDragging = true;
+                                                _plusRawPullX =
+                                                    _plusDragOffsetX;
+                                                _plusRawPullY =
+                                                    _plusDragOffsetY;
+                                                _plusDragVelX = 0.0;
+                                                _plusDragVel = 0.0;
+                                              },
+                                              onPanUpdate: (details) {
+                                                if (_isClosingPlus) return;
+                                                _plusRawPullY +=
+                                                    details.delta.dy;
+                                                final double nextOffsetY =
+                                                    _plusRawPullY >= 0
+                                                        ? _plusRawPullY.clamp(
+                                                            0.0, 260.0)
+                                                        : -42.0 *
+                                                            rubberBandTanh(
+                                                                (-_plusRawPullY) /
+                                                                    76.0);
+                                                double nextOffsetX =
+                                                    _plusDragOffsetX;
+                                                if (_isMorphFormStage) {
+                                                  _plusRawPullX +=
+                                                      details.delta.dx;
+                                                  final double signX =
+                                                      _plusRawPullX >= 0
+                                                          ? 1.0
+                                                          : -1.0;
+                                                  nextOffsetX = signX *
+                                                      4.5 *
+                                                      rubberBandTanh(
+                                                          _plusRawPullX.abs() /
+                                                              64.0);
+                                                }
+                                                setState(() {
+                                                  _plusDragOffsetX =
+                                                      nextOffsetX;
+                                                  _plusDragOffsetY =
+                                                      nextOffsetY;
+                                                });
+                                              },
+                                              onPanEnd: (details) {
+                                                _isPlusDragging = false;
+                                                if (_isClosingPlus) return;
+                                                final double vx = details
+                                                    .velocity
+                                                    .pixelsPerSecond
+                                                    .dx;
+                                                final double vy = details
+                                                    .velocity
+                                                    .pixelsPerSecond
+                                                    .dy;
+                                                if ((vy > 360 &&
+                                                        vy.abs() > vx.abs()) ||
+                                                    _plusDragOffsetY > 78) {
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  _togglePlusMorph(false);
+                                                  _ensurePlusDragTicking();
+                                                } else {
+                                                  _plusDragVelX =
+                                                      _isMorphFormStage
+                                                          ? (vx * 0.12).clamp(
+                                                              -85.0, 85.0)
+                                                          : 0.0;
+                                                  _plusDragVel =
+                                                      vy.clamp(-600.0, 600.0);
+                                                  if (!_isMorphFormStage) {
+                                                    _plusBloomVel += 0.56;
+                                                  }
+                                                  _ensurePlusDragTicking();
+                                                }
+                                              },
+                                              onPanCancel: () {
+                                                _isPlusDragging = false;
+                                                _ensurePlusDragTicking();
+                                              },
+                                              child:
+                                                  _buildPlusMorphStageContent(
+                                                textColor: textColor,
+                                                secondaryTextColor:
+                                                    secondaryTextColor,
+                                                fullWidth: dockFullWidth,
+                                                dockHeight: dockHeight,
+                                                maxExpandedHeight:
+                                                    maxExpandedHeight,
+                                              ),
                                             )
                                           : _isSearchOpen
                                               ? _buildSearchBarContent(
@@ -1684,7 +1947,6 @@ class _MainTabScreenState extends State<MainTabScreen>
                                                   ),
                                                 ),
                                     ),
-                                  ),
                                 ),
                               ),
                             );
@@ -1742,7 +2004,7 @@ class _MainTabScreenState extends State<MainTabScreen>
                                 : bottomOffset + plusSize + 12.0,
                             sideMargin: sideMargin,
                             width: dockFullWidth,
-                            baseStyle: cleanMorphBarStyle,
+                            baseStyle: cleanTabBarStyle,
                             textColor: textColor,
                           ),
                       ],
@@ -1751,83 +2013,24 @@ class _MainTabScreenState extends State<MainTabScreen>
                 ),
               ),
 
-            // ── BIOMETRIC LOCK OVERLAY ──
-            if (_isBiometricLocked)
+            // ── APPLE PRIVACY GLASS BIOMETRIC LOCK OVERLAY ──
+            if (_biometricOverlayMounted || _isBiometricLocked)
               Positioned.fill(
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                  child: Container(
-                    color: _isDark
-                        ? Colors.black.withValues(alpha: 0.88)
-                        : Colors.white.withValues(alpha: 0.92),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 76,
-                            height: 76,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: const Color(0xFF34C759).withValues(alpha: 0.14),
-                              border: Border.all(
-                                color: const Color(0xFF34C759).withValues(alpha: 0.28),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: const Icon(
-                              CupertinoIcons.lock_shield_fill,
-                              color: Color(0xFF34C759),
-                              size: 36,
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-                          Text(
-                            'Saku Terkunci',
-                            style: TextStyle(
-                              color: _isDark ? Colors.white : const Color(0xFF0F172A),
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.5,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Verifikasi sidik jari untuk melanjutkan',
-                            style: TextStyle(
-                              color: _isDark
-                                  ? const Color(0xFF8E8E93)
-                                  : const Color(0xFF64748B),
-                              fontSize: 14,
-                              fontWeight: FontWeight.w400,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                          const SizedBox(height: 28),
-                          GestureDetector(
-                            onTap: _checkBiometricLock,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 28, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF34C759),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: const Text(
-                                'Coba Lagi',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  decoration: TextDecoration.none,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                child: IgnorePointer(
+                  ignoring: !_isBiometricLocked,
+                  child: AnimatedOpacity(
+                    opacity: _isBiometricLocked ? 1.0 : 0.0,
+                    duration:
+                        Duration(milliseconds: _isBiometricLocked ? 1 : 240),
+                    curve: Curves.easeOutCubic,
+                    onEnd: () {
+                      if (!_isBiometricLocked &&
+                          _biometricOverlayMounted &&
+                          mounted) {
+                        setState(() => _biometricOverlayMounted = false);
+                      }
+                    },
+                    child: _buildBiometricLockOverlay(),
                   ),
                 ),
               ),
@@ -1835,6 +2038,156 @@ class _MainTabScreenState extends State<MainTabScreen>
         ),
       ),
     ),
+    );
+  }
+
+  Widget _buildBiometricLockOverlay() {
+    final Color primaryText =
+        _isDark ? SakuTheme.darkTextPrimary : SakuTheme.lightTextPrimary;
+    final Color secondaryText =
+        _isDark ? SakuTheme.darkTextSecondary : SakuTheme.lightTextSecondary;
+    final Color ctaFill = _isDark ? Colors.white : SakuTheme.lightPillBgActive;
+    final Color ctaForeground =
+        _isDark ? SakuTheme.lightTextPrimary : Colors.white;
+
+    return BackdropFilter(
+      filter: ui.ImageFilter.blur(sigmaX: 34, sigmaY: 34),
+      child: Container(
+        color: _isDark
+            ? const Color(0xFF060913).withValues(alpha: 0.72)
+            : SakuTheme.lightBg.withValues(alpha: 0.66),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            child: AnimatedScale(
+              scale: _isBiometricLocked ? 1.0 : 0.96,
+              duration: Duration(milliseconds: _isBiometricLocked ? 1 : 240),
+              curve: Curves.easeOutCubic,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: Column(
+                  children: [
+                    const Spacer(flex: 3),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        SakuLogo(size: 58, isDark: _isDark),
+                        Positioned(
+                          right: -5,
+                          bottom: -5,
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _isDark
+                                  ? SakuTheme.darkCardElevated
+                                  : Colors.white,
+                              border: Border.all(
+                                color: _isDark
+                                    ? Colors.white.withValues(alpha: 0.16)
+                                    : SakuTheme.lightCardBorder,
+                                width: 1.2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                      alpha: _isDark ? 0.35 : 0.08),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              CupertinoIcons.lock_fill,
+                              size: 12,
+                              color: primaryText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'SakuAman Terkunci',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.6,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _isBiometricChecking
+                          ? 'Menunggu verifikasi perangkat…'
+                          : 'Gunakan sidik jari atau PIN perangkat',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: secondaryText,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const Spacer(flex: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      child: BouncyTouchWrapper(
+                        scaleFactor: 0.97,
+                        onTap: _isBiometricChecking ? null : _checkBiometricLock,
+                        child: AnimatedOpacity(
+                          opacity: _isBiometricChecking ? 0.65 : 1.0,
+                          duration: const Duration(milliseconds: 180),
+                          child: Container(
+                            height: 54,
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: ctaFill,
+                              borderRadius: BorderRadius.circular(100),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF0F172A).withValues(
+                                      alpha: _isDark ? 0.32 : 0.16),
+                                  blurRadius: 20,
+                                  offset: const Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    CupertinoIcons.lock_open_fill,
+                                    color: ctaForeground,
+                                    size: 17,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Buka Kunci',
+                                    style: TextStyle(
+                                      color: ctaForeground,
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -2205,20 +2558,34 @@ class _MainTabScreenState extends State<MainTabScreen>
     required Color textColor,
   }) {
     final double t = _undoProgress.clamp(0.0, 1.0);
-    final double scale = (0.92 + 0.08 * _undoProgress).clamp(0.90, 1.03);
-    final double slideY = (1.0 - _undoProgress) * 22.0 + _undoDragOffsetY;
+    final double bloomDelta = _undoBloomProgress - 1.0;
+    final double dragScale = _undoDragOffsetY > 0
+        ? 1.0 - (_undoDragOffsetY / 380.0).clamp(0.0, 0.08)
+        : 1.0;
+    final double baseScale = (_undoDismissedByUndo
+            ? (0.90 + 0.10 * _undoProgress)
+            : (0.86 + 0.14 * _undoProgress))
+        .clamp(0.84, 1.03);
+    final double scaleX =
+        (baseScale * (1.0 + bloomDelta * 0.42) * dragScale).clamp(0.78, 1.06);
+    final double scaleY =
+        (baseScale * (1.0 - bloomDelta * 0.32) * dragScale).clamp(0.82, 1.06);
+    final double directionalSlide = _undoDismissedByUndo
+        ? (1.0 - _undoProgress) * -14.0
+        : (1.0 - _undoProgress) * 34.0;
+    final double slideY = directionalSlide + _undoDragOffsetY;
     final LiquidGlassStyle frostBase = baseStyle.copyWith(
       color: _isDark
-          ? const Color(0xFF161C2E).withValues(alpha: 0.86)
-          : Colors.white.withValues(alpha: 0.88),
-      blur: 3.2,
-      refractionIndex: 1.08,
-      refractionWidth: 14.0,
+          ? const Color(0xFF161C2E).withValues(alpha: 0.72)
+          : baseStyle.color,
+      blur: baseStyle.blur,
+      refractionIndex: 1.06,
+      refractionWidth: 10.0,
       shadow: LiquidGlassShadow(
-        blur: 18.0,
-        opacity: (_isDark ? 0.34 : 0.12) * t,
-        color: const Color(0xFF0F172A),
-        offset: const Offset(0, 6),
+        blur: 14.0,
+        opacity: (_isDark ? 0.30 : 0.08) * t,
+        color: const Color(0xFF334155),
+        offset: const Offset(0, 4),
         insideGlass: false,
       ),
     );
@@ -2235,31 +2602,62 @@ class _MainTabScreenState extends State<MainTabScreen>
         child: Transform.translate(
           offset: Offset(0, slideY),
           child: Transform.scale(
-            scale: scale,
-            child: GestureDetector(
+            scaleX: scaleX,
+            scaleY: scaleY,
+            child: Listener(
               behavior: HitTestBehavior.translucent,
-              onVerticalDragUpdate: (details) {
+              onPointerDown: (_) {
                 if (_pendingDeleteTx == null) return;
-                setState(() {
-                  _undoDragOffsetY =
-                      (_undoDragOffsetY + details.delta.dy).clamp(-14.0, 72.0);
-                });
+                _isUndoInteracting = true;
               },
-              onVerticalDragEnd: (details) {
-                if (_pendingDeleteTx == null) return;
-                final v = details.primaryVelocity ?? 0.0;
-                if (v > 220 || _undoDragOffsetY > 22) {
-                  HapticFeedback.selectionClick();
-                  setState(() {
-                    _commitPendingDelete();
-                  });
-                } else {
-                  setState(() {
-                    _undoDragOffsetY = 0.0;
-                  });
-                }
+              onPointerUp: (_) {
+                _isUndoInteracting = false;
+                _ensurePlusDragTicking();
               },
-              child: LiquidGlassLens(
+              onPointerCancel: (_) {
+                _isUndoInteracting = false;
+                _ensurePlusDragTicking();
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragStart: (_) {
+                  if (_pendingDeleteTx == null) return;
+                  _isUndoInteracting = true;
+                  _undoRawPullY = _undoDragOffsetY;
+                  _undoDragVelY = 0.0;
+                },
+                onVerticalDragUpdate: (details) {
+                  if (_pendingDeleteTx == null) return;
+                  _undoRawPullY += details.delta.dy;
+                  final double nextOffsetY = _undoRawPullY >= 0
+                      ? _undoRawPullY.clamp(0.0, 76.0)
+                      : -18.0 * rubberBandTanh((-_undoRawPullY) / 48.0);
+                  setState(() {
+                    _undoDragOffsetY = nextOffsetY;
+                  });
+                },
+                onVerticalDragEnd: (details) {
+                  if (_pendingDeleteTx == null) return;
+                  _isUndoInteracting = false;
+                  final double v = details.primaryVelocity ?? 0.0;
+                  if (v > 340 || _undoDragOffsetY > 28) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _commitPendingDelete(
+                        exitDragVelY: (v * 0.35).clamp(110.0, 480.0),
+                      );
+                    });
+                  } else {
+                    _undoDragVelY = v.clamp(-420.0, 420.0);
+                    _undoBloomVel += 0.38;
+                    _ensurePlusDragTicking();
+                  }
+                },
+                onVerticalDragCancel: () {
+                  _isUndoInteracting = false;
+                  _ensurePlusDragTicking();
+                },
+                child: LiquidGlassLens(
                 style: pillStyle,
                 touch: const LiquidGlassTouch.flexing(
                   LiquidGlassFlex(
@@ -2273,7 +2671,7 @@ class _MainTabScreenState extends State<MainTabScreen>
                     maxPull: 22.0,
                   ),
                 ),
-                child: Material(
+                  child: Material(
                   type: MaterialType.transparency,
                   child: Opacity(
                     opacity: t,
@@ -2361,7 +2759,8 @@ class _MainTabScreenState extends State<MainTabScreen>
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 
   // ── DOCK PANEL KACA CAIR SAAT MEKAR PENUH (MENUTUPI 100% NAVBAR) ──
@@ -2385,59 +2784,22 @@ class _MainTabScreenState extends State<MainTabScreen>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header: Judul bersih ala Apple + Tombol Tutup dengan hit-target lebar
-                SizedBox(
-                  height: 34,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        "Catat Transaksi",
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 15.0,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.4,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                      BouncyTouchWrapper(
-                        scaleFactor: 0.86,
-                        onTap: () => _togglePlusMorph(false),
-                        child: SizedBox(
-                          width: 44,
-                          height: 34,
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: _isDark
-                                    ? Colors.white.withValues(alpha: 0.14)
-                                    : Colors.white.withValues(alpha: 0.28),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white.withValues(
-                                    alpha: _isDark ? 0.18 : 0.55,
-                                  ),
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Center(
-                                child: Icon(
-                                  CupertinoIcons.xmark,
-                                  color: _isDark
-                                      ? Colors.white.withValues(alpha: 0.80)
-                                      : const Color(0xFF475569),
-                                  size: 12.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                SheetDragHandle(
+                  color: textColor.withValues(alpha: _isDark ? 0.34 : 0.32),
+                  margin: const EdgeInsets.only(bottom: 6),
+                ),
+                // Header: Judul bersih ala Apple (tutup via tarik turun, tap luar, atau back)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2, bottom: 2),
+                  child: Text(
+                    "Catat Transaksi",
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 15.0,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4,
+                      decoration: TextDecoration.none,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 6),

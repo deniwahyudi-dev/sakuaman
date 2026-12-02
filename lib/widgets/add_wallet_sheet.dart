@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../models/bank_catalog.dart';
+import '../models/wallet_account.dart';
 import '../services/wallet_storage.dart';
 import 'bouncy_touch_wrapper.dart';
 import 'bank_logo_badge.dart';
+import 'floating_glass_sheet.dart';
 
-/// Modal Bottom Sheet Apple VisionOS untuk Menambah Rekening / E-Wallet Baru
+/// Modal Sheet Apple VisionOS untuk Menambah Rekening / E-Wallet Baru
 /// Fitur:
 /// - Pencarian Cepat Katalog 18+ Bank Resmi Indonesia
 /// - Filter Kategori (Bank BUMN, Digital, Syariah, E-Wallet, Tunai)
@@ -16,12 +18,14 @@ class AddWalletSheet extends StatefulWidget {
   final String? userId;
   final bool isDark;
   final VoidCallback? onWalletAdded;
+  final bool embeddedInGlass;
 
   const AddWalletSheet({
     super.key,
     this.userId,
     required this.isDark,
     this.onWalletAdded,
+    this.embeddedInGlass = false,
   });
 
   static Future<void> show(
@@ -30,16 +34,16 @@ class AddWalletSheet extends StatefulWidget {
     required bool isDark,
     VoidCallback? onWalletAdded,
   }) {
-    HapticFeedback.selectionClick();
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: isDark ? 0.65 : 0.40),
-      builder: (ctx) => AddWalletSheet(
+    return FloatingGlassSheet.show<void>(
+      context,
+      isDark: isDark,
+      barrierLabel: 'Tutup Tambah Rekening',
+      maxHeightFraction: 0.86,
+      builder: (_, _) => AddWalletSheet(
         userId: userId,
         isDark: isDark,
         onWalletAdded: onWalletAdded,
+        embeddedInGlass: true,
       ),
     );
   }
@@ -54,6 +58,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   String _selectedCategory = 'Semua';
   late final TextEditingController _accountNoController;
   String _digits = '';
+  List<WalletAccount> _existingWallets = const [];
 
   final List<String> _categories = [
     'Semua',
@@ -68,6 +73,22 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   void initState() {
     super.initState();
     _accountNoController = TextEditingController();
+    _loadExistingWallets();
+  }
+
+  Future<void> _loadExistingWallets() async {
+    final loaded = await WalletStorage.load(widget.userId);
+    if (mounted) {
+      setState(() => _existingWallets = loaded);
+    }
+  }
+
+  bool _hasExistingBank(BankTemplate bank) {
+    final key = bank.sourceKey.toLowerCase().trim();
+    return _existingWallets.any((w) {
+      final wk = w.sourceKey.toLowerCase().trim();
+      return wk == key || wk.startsWith('$key · ');
+    });
   }
 
   @override
@@ -126,7 +147,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   void _addPreset(double increment) {
     HapticFeedback.lightImpact();
     setState(() {
-      final updated = _currentAmount + increment;
+      final updated = (_currentAmount + increment).clamp(0.0, 999999999999.0);
       _digits = updated.toInt().toString();
     });
   }
@@ -154,7 +175,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
 
     if (!mounted) return;
 
-    Navigator.pop(context);
+    FloatingGlassSheet.close(context, fast: true);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -185,6 +206,17 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
     final secondaryTextColor =
         isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
 
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+      child: _selectedBank == null
+          ? _buildStepSelectBank(textColor, secondaryTextColor, isDark)
+          : _buildStepConfigureWallet(textColor, secondaryTextColor, isDark),
+    );
+
+    if (widget.embeddedInGlass) {
+      return content;
+    }
+
     return RepaintBoundary(
       child: Container(
         constraints: BoxConstraints(
@@ -211,12 +243,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            child: _selectedBank == null
-                ? _buildStepSelectBank(textColor, secondaryTextColor, isDark)
-                : _buildStepConfigureWallet(textColor, secondaryTextColor, isDark),
-          ),
+          child: content,
         ),
       ),
     );
@@ -245,46 +272,33 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
 
         // Header
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Pilih Bank / Dompet",
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Pilih Bank / Dompet",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  "Bebas typo • Warna & icon otomatis sesuai",
-                  style: TextStyle(
-                    color: secondaryTextColor,
-                    fontSize: 12,
+                  const SizedBox(height: 2),
+                  Text(
+                    "Bebas typo • Warna & icon otomatis sesuai",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: secondaryTextColor,
+                      fontSize: 12,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            BouncyTouchWrapper(
-              scaleFactor: 0.90,
-              onTap: () => Navigator.pop(context),
-              child: Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.08)
-                      : Colors.black.withValues(alpha: 0.05),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  CupertinoIcons.xmark,
-                  color: secondaryTextColor,
-                  size: 13,
-                ),
+                ],
               ),
             ),
           ],
@@ -298,7 +312,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
           decoration: BoxDecoration(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.07)
-                : const Color(0xFFF2F4F7),
+                : const Color(0xFF0F172A).withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(12),
           ),
           child: TextField(
@@ -385,13 +399,14 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
                   ),
                   itemBuilder: (context, index) {
                     final bank = filtered[index];
+                    final alreadyExists = _hasExistingBank(bank);
                     return BouncyTouchWrapper(
                       scaleFactor: 0.98,
                       onTap: () {
                         HapticFeedback.selectionClick();
                         setState(() {
                           _selectedBank = bank;
-                          _accountNoController.text = bank.defaultRole;
+                          _accountNoController.clear();
                         });
                       },
                       child: Padding(
@@ -421,11 +436,15 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    "${bank.shortName} • ${bank.category}",
+                                    alreadyExists
+                                        ? "${bank.shortName} • Sudah ada di dompet"
+                                        : "${bank.shortName} • ${bank.category}",
                                     style: TextStyle(
                                       color: secondaryTextColor,
                                       fontSize: 11.5,
                                     ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ],
                               ),
@@ -450,128 +469,129 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   Widget _buildStepConfigureWallet(Color textColor, Color secondaryTextColor, bool isDark) {
     final bank = _selectedBank!;
 
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Handle
-          Center(
-            child: Container(
-              width: 38,
-              height: 4.5,
-              decoration: BoxDecoration(
-                color: secondaryTextColor.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(3),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Header dengan Back Button
-          Row(
-            children: [
-              BouncyTouchWrapper(
-                scaleFactor: 0.90,
-                onTap: () => setState(() => _selectedBank = null),
-                child: Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.05),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(CupertinoIcons.chevron_back, color: textColor, size: 15),
-                ),
-              ),
-              const SizedBox(width: 10),
-              BankLogoBadge(
-                bankKey: bank.sourceKey,
-                name: bank.name,
-                color: bank.color,
-                size: 40,
-                showShadow: true,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      bank.name,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      "Atur Saldo Awal",
-                      style: TextStyle(color: secondaryTextColor, fontSize: 11.5),
-                    ),
-                  ],
-                ),
-              ),
-              BouncyTouchWrapper(
-                scaleFactor: 0.90,
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.05),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(CupertinoIcons.xmark, color: secondaryTextColor, size: 13),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 12),
-
-          // Input Label / Peran (Opsional)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Handle
+        Center(
+          child: Container(
+            width: 38,
+            height: 4.5,
             decoration: BoxDecoration(
-              color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF2F4F7),
-              borderRadius: BorderRadius.circular(14),
+              color: secondaryTextColor.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(3),
             ),
-            child: Row(
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Header dengan Back Button
+        Row(
+          children: [
+            BouncyTouchWrapper(
+              scaleFactor: 0.90,
+              onTap: () => setState(() => _selectedBank = null),
+              child: Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.05),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(CupertinoIcons.chevron_back, color: textColor, size: 15),
+              ),
+            ),
+            const SizedBox(width: 10),
+            BankLogoBadge(
+              bankKey: bank.sourceKey,
+              name: bank.name,
+              color: bank.color,
+              size: 40,
+              showShadow: true,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    bank.name,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    "Atur Saldo Awal",
+                    style: TextStyle(color: secondaryTextColor, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 12),
+
+        Flexible(
+          child: SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(CupertinoIcons.tag_fill, size: 15, color: bank.color),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _accountNoController,
-                    style: TextStyle(color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
-                    decoration: InputDecoration(
-                      border: InputBorder.none,
-                      isDense: true,
-                      hintText: "Contoh: Tabungan Payroll / Rekening Utama",
-                      hintStyle: TextStyle(color: secondaryTextColor.withValues(alpha: 0.6), fontSize: 12),
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                // Input Label / Peran (Opsional)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.05)
+                        : const Color(0xFF0F172A).withValues(alpha: 0.045),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(CupertinoIcons.tag_fill, size: 15, color: bank.color),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _accountNoController,
+                          style: TextStyle(color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            hintText: bank.iconKey == 'cash'
+                                ? "Label dompet (opsional, mis. Dompet Utama)"
+                                : (_hasExistingBank(bank)
+                                    ? "No. rekening / HP atau label pembeda (opsional)"
+                                    : "No. rekening / HP e-wallet (opsional, untuk salin)"),
+                            hintStyle: TextStyle(color: secondaryTextColor.withValues(alpha: 0.6), fontSize: 12),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
 
-          const SizedBox(height: 12),
+                const SizedBox(height: 12),
 
-          // Hero Amount Card
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF2F4F7),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: isDark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.06),
-                width: 1.0,
-              ),
-            ),
+                // Hero Amount Card
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.05)
+                        : const Color(0xFF0F172A).withValues(alpha: 0.045),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isDark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.06),
+                      width: 1.0,
+                    ),
+                  ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -617,6 +637,17 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
                     ),
                   ),
                 ),
+                if (_hasExistingBank(bank)) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    "Kartu ${bank.shortName} baru mulai bersih dari nominal ini tanpa terpotong riwayat lama.",
+                    style: TextStyle(
+                      color: secondaryTextColor,
+                      fontSize: 11,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -682,27 +713,37 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
                 ],
               ),
               child: const Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(CupertinoIcons.plus_circle_fill, color: Colors.white, size: 17),
-                    SizedBox(width: 8),
-                    Text(
-                      "Simpan Rekening Baru",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(CupertinoIcons.plus_circle_fill, color: Colors.white, size: 17),
+                      SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          "Simpan Rekening Baru",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ],
-      ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
